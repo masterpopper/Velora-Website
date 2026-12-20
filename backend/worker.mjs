@@ -1,6 +1,4 @@
-import {registerDevice} from './register.mjs';
 import {adminLogin,adminLogout,requireAdmin,loginPage} from './admin-auth.mjs';
-import {webhookStage,logWebhookFailure} from './webhook-diagnostics.mjs';
 import {legacyReceipt} from './legacy-support.mjs';
 import {ensureSchema} from './schema.mjs';
 import {signingMaterial} from './signing.mjs';
@@ -18,7 +16,7 @@ export default {async fetch(request,bindings){
  const env={...bindings,DB:bindings.DB?.withSession?bindings.DB.withSession('first-primary'):bindings.DB};
  try{
   const url=new URL(request.url);let decoded;try{decoded=decodeURIComponent(url.pathname);}catch{throw new HttpError(400,'invalid_path');}const path=decoded.replace(/\/+/g,'/').replace(/\/$/,'');
-  assert(env.DB,503,'database_not_configured');assert(url.origin===env.SITE_ORIGIN,403,'host_rejected');await (path==='/api/stripe/webhook'?webhookStage('schema',()=>ensureSchema(env.DB)):ensureSchema(env.DB));
+  assert(env.DB,503,'database_not_configured');assert(url.origin===env.SITE_ORIGIN,403,'host_rejected');await ensureSchema(env.DB);
   const bearer=request.headers.get('Authorization')?.replace(/^Bearer /,'')||'';
   const ip=request.headers.get('CF-Connecting-IP')||'local';
   if(path==='/api/config'&&request.method==='GET')return json({enabled:env.PURCHASES_ENABLED==='true'&&(env.PAYMENTS_MODE==='test'||env.LIVE_PAYMENTS_APPROVED==='true')&&!!(env.STRIPE_SECRET_KEY&&env.STRIPE_WEBHOOK_SECRET),monthly_amount:500,currency:'usd'});
@@ -27,13 +25,10 @@ export default {async fetch(request,bindings){
   if(path==='/admin'||path==='/admin/index.html'){
    try{await requireAdmin(request,env);}catch(error){if(error instanceof HttpError&&(error.status===401||error.status===503))return new Response(loginPage,{status:200,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});throw error;}
   }
-  if(path==='/api/auth/start'&&request.method==='GET'){await rate(env,'v5-auth:'+ip,10,600);return await startAuth(request,env);}
-  if(path==='/api/auth/callback'&&request.method==='GET')return await finishAuth(request,env);
+  if(path==='/api/auth/start'&&request.method==='GET'){await rate(env,'v5-auth:'+ip,10,600);return startAuth(request,env);}
+  if(path==='/api/auth/callback'&&request.method==='GET')return finishAuth(request,env);
   if(path==='/api/account'&&request.method==='GET'){const owner=await account(request,env);return json({id:owner.id,login:owner.login});}
   if(path==='/api/auth/logout'&&request.method==='POST'){sameOrigin(request,env);return logout(request,env);}
-  if(path==='/api/device/register'&&request.method==='POST'){
-   await rate(env,'v5-register:'+ip,60,60);return json(await registerDevice(env,await body(request),bearer));
-  }
   if(path==='/api/device/pair'&&request.method==='POST'){
    await rate(env,'v5-init:'+ip,60,60);return json(await pairDevice(env,await body(request),bearer));
   }
@@ -105,7 +100,7 @@ export default {async fetch(request,bindings){
    sameOrigin(request,env);
    await rate(env,'v5-portal-ip:'+ip,15,600);
    const input=await body(request);let phone=await phoneSession(request,env),sessionCookieValue;
-   if(!phone&&input.pair_code){const authorized=await authorizePhone(request,env,input.pair_code);phone={id:authorized.deviceId,account_id:authorized.owner.id};sessionCookieValue=authorized.cookie;}
+   if(input.pair_code){const authorized=await authorizePhone(request,env,input.pair_code);phone={id:authorized.deviceId,account_id:authorized.owner.id};sessionCookieValue=authorized.cookie;}
    if(!phone&&env.STRIPE_PORTAL_LOGIN_URL){
     const login=new URL(env.STRIPE_PORTAL_LOGIN_URL);assert(login.origin==='https://billing.stripe.com'&&login.pathname.startsWith('/p/login/'),503,'invalid_portal_login_url');return json({url:login.href});
    }
@@ -131,9 +126,10 @@ export default {async fetch(request,bindings){
     return json({device:dev,access:{...access.grants,type:access.rows.some(g=>g.sku==='plus'&&g.kind==='lifetime')?'lifetime':access.rows.some(g=>g.sku==='plus'&&g.kind==='complimentary')?'complimentary':access.grants.plus?'monthly':'none',status:dev.revoked_at?'revoked':access.grants.plus?'active':grants.length?'expired':'unpaid',paid_through:monthly.length?Math.max(...monthly):null},grants,billing,audit});
    }
   }
+  if(path==='/manage'){const target=new URL('/buy',env.SITE_ORIGIN);target.searchParams.set('manage','1');const code=url.searchParams.get('pair');if(code)target.searchParams.set('pair',code);return new Response(null,{status:302,headers:{Location:target.pathname+target.search,'Cache-Control':'no-store'}});}
   if(path==='/home'||path.startsWith('/home/'))return new Response('Not found',{status:404});
   if(path==='')return new Response(null,{status:302,headers:{Location:'/buy'}});
   if(path.startsWith('/api/'))throw new HttpError(404,'not_found');
   assert(env.ASSETS,503,'assets_not_configured');const asset=await env.ASSETS.fetch(request);if(path.startsWith('/admin')){const headers=new Headers(asset.headers);headers.set('Cache-Control','no-store');headers.set('X-Frame-Options','DENY');return new Response(asset.body,{status:asset.status,headers});}return asset;
- }catch(error){if(new URL(request.url).pathname.replace(/\/$/,'')==='/api/stripe/webhook')logWebhookFailure(error);return json({error:error instanceof HttpError?error.message:'service_unavailable'},error instanceof HttpError?error.status:503);}
+ }catch(error){return json({error:error instanceof HttpError?error.message:'service_unavailable'},error instanceof HttpError?error.status:503);}
 }};
