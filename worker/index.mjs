@@ -110,6 +110,98 @@ async function account(request, env) {
 }
 __name(account, "account");
 
+// backend/register.mjs
+async function registerDevice(env, input, bearer) {
+  assert(input?.package === "app.velora.tv" && /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/.test(input.installation_id || ""), 400, "invalid_device_request");
+  assert(/^[a-f0-9]{64}$/.test(bearer || ""), 401, "invalid_device");
+  const digest = await hash(bearer);
+  await env.DB.prepare("INSERT OR IGNORE INTO v5_devices(id,installation_id,token_hash,created_at) VALUES(?,?,?,?)").bind(crypto.randomUUID(), input.installation_id, digest, now()).run();
+  const device = await env.DB.prepare("SELECT id,installation_id,token_hash,revoked_at FROM v5_devices WHERE installation_id=?").bind(input.installation_id).first();
+  assert(device && device.token_hash === digest, 401, "invalid_device");
+  assert(!device.revoked_at, 401, "device_revoked");
+  return { device_id: device.id, device_number: device.installation_id };
+}
+__name(registerDevice, "registerDevice");
+
+// backend/admin-auth.mjs
+function configured(env) {
+  assert(typeof env.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length >= 24 && env.ADMIN_PASSWORD.length <= 256, 503, "admin_password_not_configured");
+}
+__name(configured, "configured");
+async function version(env) {
+  return hash("velora-admin-password-v1:" + env.ADMIN_PASSWORD);
+}
+__name(version, "version");
+function equal(a, b) {
+  let difference = 0;
+  for (let i = 0; i < 64; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return difference === 0;
+}
+__name(equal, "equal");
+var sessionCookie2 = /* @__PURE__ */ __name((value, ttl) => `__Host-velora_admin=${value}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${ttl}`, "sessionCookie");
+async function adminLogin(request, env, ip) {
+  sameOrigin(request, env);
+  configured(env);
+  await rate(env, "admin-password-ip:" + ip, 5, 900);
+  await rate(env, "admin-password-global", 30, 900);
+  const input = await body(request, 4096);
+  assert(typeof input.password === "string" && input.password.length <= 256, 401, "invalid_admin_password");
+  const expected = await version(env), actual = await hash("velora-admin-password-v1:" + input.password);
+  assert(equal(expected, actual), 401, "invalid_admin_password");
+  const raw = token();
+  await env.DB.prepare("INSERT INTO v5_admin_sessions VALUES(?,?,?)").bind(await hash(env.PAYMENTS_MODE + ":" + raw), expected, now() + 7200).run();
+  return json({ authenticated: true, expires_in: 7200 }, 200, { "Set-Cookie": sessionCookie2(raw, 7200) });
+}
+__name(adminLogin, "adminLogin");
+async function requireAdmin(request, env) {
+  configured(env);
+  const raw = cookie(request, "__Host-velora_admin");
+  assert(/^[a-f0-9]{64}$/.test(raw), 401, "admin_sign_in_required");
+  const session = await env.DB.prepare("SELECT * FROM v5_admin_sessions WHERE hash=? AND expires_at>?").bind(await hash(env.PAYMENTS_MODE + ":" + raw), now()).first();
+  assert(session && equal(session.password_version, await version(env)), 401, "admin_sign_in_required");
+  return { id: "owner-password", admin_authenticated: true };
+}
+__name(requireAdmin, "requireAdmin");
+async function adminLogout(request, env) {
+  sameOrigin(request, env);
+  await requireAdmin(request, env);
+  await env.DB.prepare("DELETE FROM v5_admin_sessions WHERE hash=?").bind(await hash(env.PAYMENTS_MODE + ":" + cookie(request, "__Host-velora_admin"))).run();
+  return json({ logged_out: true }, 200, { "Set-Cookie": sessionCookie2("", 0) });
+}
+__name(adminLogout, "adminLogout");
+var loginPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Velora admin sign-in</title><style>body{background:#101114;color:#f6f3ef;font:16px/1.6 system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{width:min(380px,85vw);padding:30px;border:1px solid #62513d;border-radius:16px;background:#1c1b1d}h1{font-size:28px}label,input,button{display:block;width:100%;box-sizing:border-box}input{margin:10px 0 20px;padding:14px;font:inherit;background:#101114;color:white;border:1px solid #62513d;border-radius:8px}button{padding:14px;background:#e5c18d;border:0;border-radius:8px;font:inherit;font-weight:650}p{color:#b8b0aa;font-size:14px}</style></head><body><main><h1>Velora administration</h1><p>Owner access only.</p><form><label for="password">Admin password</label><input id="password" type="password" autocomplete="current-password" required maxlength="256"><button>Sign in</button></form><p id="status" role="status"></p></main><script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=document.querySelector('button');button.disabled=true;try{const r=await fetch('/api/admin/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.querySelector('input').value})});document.querySelector('input').value='';const d=await r.json();if(!r.ok)throw Error(r.status===429?'Too many attempts. Try again later.':d.error==='admin_password_not_configured'?'Admin login has not been configured.':'Unable to sign in. Check your password.');location.replace('/admin');}catch(x){document.querySelector('#status').textContent=x.message;button.disabled=false;}};<\/script></body></html>`;
+
+// backend/webhook-diagnostics.mjs
+var stages = /* @__PURE__ */ new Set(["request", "schema", "stripe_client", "raw_body", "signature", "event_validation", "duplicate_receipt", "stripe_account", "event_lookup", "attempt_lookup", "legacy_fulfillment", "acquire_lock", "session", "subscription", "invoices", "invoice_lines", "invoice_payments", "payment_intent", "charges", "refunds", "disputes", "fulfillment", "release_lock"]);
+var tagged = /* @__PURE__ */ new WeakMap();
+async function webhookStage(stage, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error && typeof error === "object" && !tagged.has(error)) tagged.set(error, stages.has(stage) ? stage : "request");
+    throw error;
+  }
+}
+__name(webhookStage, "webhookStage");
+var types = /* @__PURE__ */ new Set(["HttpError", "TypeError", "ReferenceError", "RangeError", "SyntaxError", "StripeAuthenticationError", "StripePermissionError", "StripeInvalidRequestError", "StripeRateLimitError", "StripeConnectionError", "StripeAPIError", "StripeSignatureVerificationError"]);
+function webhookDiagnostic(error) {
+  const type = types.has(error?.type) ? error.type : types.has(error?.constructor?.name) ? error.constructor.name : "OtherError";
+  let category = "internal_error";
+  if (type === "HttpError") category = error.status >= 500 ? "service_check_failed" : "request_rejected";
+  else if (type === "StripePermissionError") category = "stripe_permission_error";
+  else if (type === "StripeAuthenticationError") category = "stripe_authentication_error";
+  else if (type.startsWith("Stripe")) category = "stripe_api_error";
+  else if (type === "TypeError") category = "type_error";
+  else if (type === "ReferenceError") category = "reference_error";
+  else if (/D1_ERROR|SQLITE_|no such table|no such column|constraint failed|too many SQL queries/i.test(String(error?.message || ""))) category = "database_error";
+  return { stage: tagged.get(error) || "request", error: category, type };
+}
+__name(webhookDiagnostic, "webhookDiagnostic");
+function logWebhookFailure(error) {
+  console.error(JSON.stringify(webhookDiagnostic(error)));
+}
+__name(logWebhookFailure, "logWebhookFailure");
+
 // ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
   api: "api.stripe.com",
@@ -20332,7 +20424,7 @@ async function legacyEvent(env, stripe, event) {
 __name(legacyEvent, "legacyEvent");
 
 // backend/schema.mjs
-var migrations = [["0000_auth.sql", "CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,github_id TEXT NOT NULL UNIQUE,login TEXT NOT NULL,created_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS oauth_states(hash TEXT PRIMARY KEY,verifier TEXT NOT NULL,expires_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES accounts(id),expires_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits INTEGER NOT NULL,expires_at INTEGER NOT NULL);\n"], ["0001_device_pairing.sql", "CREATE TABLE IF NOT EXISTS v5_devices (\n id TEXT PRIMARY KEY, installation_id TEXT NOT NULL UNIQUE, token_hash TEXT NOT NULL UNIQUE,\n account_id TEXT, created_at INTEGER NOT NULL, revoked_at INTEGER\n);\nCREATE TABLE IF NOT EXISTS v5_pairings (\n device_id TEXT PRIMARY KEY REFERENCES v5_devices(id), hash TEXT NOT NULL UNIQUE,\n manual_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL, consumed_at INTEGER\n);\n"], ["0002_grants.sql", "CREATE TABLE IF NOT EXISTS v5_grants (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id), mode TEXT NOT NULL CHECK(mode IN ('live','test')),\n kind TEXT NOT NULL CHECK(kind IN ('monthly','lifetime','complimentary')), sku TEXT NOT NULL CHECK(sku IN ('plus','theme_pack')),\n expires_at INTEGER, revoked_at INTEGER, source_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL\n);\nCREATE TABLE IF NOT EXISTS v5_audit (\n id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, device_id TEXT NOT NULL,\n reason TEXT NOT NULL, created_at INTEGER NOT NULL\n);\n"], ["0003_pair_cancel.sql", "ALTER TABLE v5_devices ADD COLUMN canceled_at INTEGER;\nALTER TABLE v5_devices ADD COLUMN pair_generation INTEGER NOT NULL DEFAULT 0;\n"], ["0004_checkout.sql", "CREATE TABLE IF NOT EXISTS v5_checkout_attempts (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id), account_id TEXT NOT NULL,\n mode TEXT NOT NULL CHECK(mode IN ('live','test')), stripe_account TEXT NOT NULL,\n price_id TEXT NOT NULL, product_id TEXT NOT NULL, session_id TEXT UNIQUE, subscription_id TEXT UNIQUE,\n checkout_url TEXT, state TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS v5_one_pending_checkout ON v5_checkout_attempts(device_id,mode) WHERE state='pending';\n"], ["0005_webhooks.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN lock_token TEXT;\nALTER TABLE v5_checkout_attempts ADD COLUMN lock_until INTEGER NOT NULL DEFAULT 0;\nCREATE TABLE IF NOT EXISTS v5_webhook_events(id TEXT PRIMARY KEY,attempt_id TEXT NOT NULL,type TEXT NOT NULL,processed_at INTEGER NOT NULL);\n"], ["0006_relink.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN access_device_id TEXT REFERENCES v5_devices(id);\nCREATE TABLE IF NOT EXISTS v5_relinks(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,old_device_id TEXT NOT NULL,new_device_id TEXT NOT NULL,expires_at INTEGER NOT NULL,approved_at INTEGER,approval_token TEXT,reason TEXT NOT NULL);\nCREATE UNIQUE INDEX IF NOT EXISTS v5_relink_source_pending ON v5_relinks(old_device_id) WHERE approved_at IS NULL;\n"], ["0007_phone_sessions.sql", "CREATE TABLE IF NOT EXISTS v5_phone_sessions(hash TEXT PRIMARY KEY,device_id TEXT NOT NULL REFERENCES v5_devices(id),expires_at INTEGER NOT NULL);\n"], ["0008_invoice_payments.sql", "CREATE TABLE IF NOT EXISTS v5_invoice_payments(payment_intent TEXT PRIMARY KEY,attempt_id TEXT NOT NULL REFERENCES v5_checkout_attempts(id),invoice_id TEXT NOT NULL,mode TEXT NOT NULL);\n"], ["0009_signing_keys.sql", "CREATE TABLE IF NOT EXISTS v5_signing_keys(id TEXT PRIMARY KEY,kid TEXT NOT NULL,public_jwk TEXT NOT NULL,private_cipher TEXT NOT NULL,iv TEXT NOT NULL,created_at INTEGER NOT NULL);\n"], ["0010_subscription_status.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN subscription_status TEXT;\nALTER TABLE v5_checkout_attempts ADD COLUMN cancel_at_period_end INTEGER NOT NULL DEFAULT 0;\nALTER TABLE v5_checkout_attempts ADD COLUMN paid_through INTEGER NOT NULL DEFAULT 0;\n"]];
+var migrations = [["0000_auth.sql", "CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,github_id TEXT NOT NULL UNIQUE,login TEXT NOT NULL,created_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS oauth_states(hash TEXT PRIMARY KEY,verifier TEXT NOT NULL,expires_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES accounts(id),expires_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits INTEGER NOT NULL,expires_at INTEGER NOT NULL);\n"], ["0001_device_pairing.sql", "CREATE TABLE IF NOT EXISTS v5_devices (\n id TEXT PRIMARY KEY, installation_id TEXT NOT NULL UNIQUE, token_hash TEXT NOT NULL UNIQUE,\n account_id TEXT, created_at INTEGER NOT NULL, revoked_at INTEGER\n);\nCREATE TABLE IF NOT EXISTS v5_pairings (\n device_id TEXT PRIMARY KEY REFERENCES v5_devices(id), hash TEXT NOT NULL UNIQUE,\n manual_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL, consumed_at INTEGER\n);\n"], ["0002_grants.sql", "CREATE TABLE IF NOT EXISTS v5_grants (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id), mode TEXT NOT NULL CHECK(mode IN ('live','test')),\n kind TEXT NOT NULL CHECK(kind IN ('monthly','lifetime','complimentary')), sku TEXT NOT NULL CHECK(sku IN ('plus','theme_pack')),\n expires_at INTEGER, revoked_at INTEGER, source_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL\n);\nCREATE TABLE IF NOT EXISTS v5_audit (\n id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, device_id TEXT NOT NULL,\n reason TEXT NOT NULL, created_at INTEGER NOT NULL\n);\n"], ["0003_pair_cancel.sql", "ALTER TABLE v5_devices ADD COLUMN canceled_at INTEGER;\nALTER TABLE v5_devices ADD COLUMN pair_generation INTEGER NOT NULL DEFAULT 0;\n"], ["0004_checkout.sql", "CREATE TABLE IF NOT EXISTS v5_checkout_attempts (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id), account_id TEXT NOT NULL,\n mode TEXT NOT NULL CHECK(mode IN ('live','test')), stripe_account TEXT NOT NULL,\n price_id TEXT NOT NULL, product_id TEXT NOT NULL, session_id TEXT UNIQUE, subscription_id TEXT UNIQUE,\n checkout_url TEXT, state TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS v5_one_pending_checkout ON v5_checkout_attempts(device_id,mode) WHERE state='pending';\n"], ["0005_webhooks.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN lock_token TEXT;\nALTER TABLE v5_checkout_attempts ADD COLUMN lock_until INTEGER NOT NULL DEFAULT 0;\nCREATE TABLE IF NOT EXISTS v5_webhook_events(id TEXT PRIMARY KEY,attempt_id TEXT NOT NULL,type TEXT NOT NULL,processed_at INTEGER NOT NULL);\n"], ["0006_relink.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN access_device_id TEXT REFERENCES v5_devices(id);\nCREATE TABLE IF NOT EXISTS v5_relinks(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,old_device_id TEXT NOT NULL,new_device_id TEXT NOT NULL,expires_at INTEGER NOT NULL,approved_at INTEGER,approval_token TEXT,reason TEXT NOT NULL);\nCREATE UNIQUE INDEX IF NOT EXISTS v5_relink_source_pending ON v5_relinks(old_device_id) WHERE approved_at IS NULL;\n"], ["0007_phone_sessions.sql", "CREATE TABLE IF NOT EXISTS v5_phone_sessions(hash TEXT PRIMARY KEY,device_id TEXT NOT NULL REFERENCES v5_devices(id),expires_at INTEGER NOT NULL);\n"], ["0008_invoice_payments.sql", "CREATE TABLE IF NOT EXISTS v5_invoice_payments(payment_intent TEXT PRIMARY KEY,attempt_id TEXT NOT NULL REFERENCES v5_checkout_attempts(id),invoice_id TEXT NOT NULL,mode TEXT NOT NULL);\n"], ["0009_signing_keys.sql", "CREATE TABLE IF NOT EXISTS v5_signing_keys(id TEXT PRIMARY KEY,kid TEXT NOT NULL,public_jwk TEXT NOT NULL,private_cipher TEXT NOT NULL,iv TEXT NOT NULL,created_at INTEGER NOT NULL);\n"], ["0010_subscription_status.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN subscription_status TEXT;\nALTER TABLE v5_checkout_attempts ADD COLUMN cancel_at_period_end INTEGER NOT NULL DEFAULT 0;\nALTER TABLE v5_checkout_attempts ADD COLUMN paid_through INTEGER NOT NULL DEFAULT 0;\n"], ["0011_admin_sessions.sql", "CREATE TABLE IF NOT EXISTS v5_admin_sessions(hash TEXT PRIMARY KEY,password_version TEXT NOT NULL,expires_at INTEGER NOT NULL);\n"]];
 var ready = /* @__PURE__ */ new WeakMap();
 function ensureSchema(DB) {
   if (ready.has(DB)) return ready.get(DB);
@@ -20624,18 +20716,18 @@ var isCryptoKey = /* @__PURE__ */ __name((key) => {
 }, "isCryptoKey");
 var isKeyObject = /* @__PURE__ */ __name((key) => key?.[Symbol.toStringTag] === "KeyObject", "isKeyObject");
 var isKeyLike = /* @__PURE__ */ __name((key) => isCryptoKey(key) || isKeyObject(key), "isKeyLike");
-function message(msg, actual, ...types) {
-  if (types.length > 2) {
-    const last = types.pop();
-    msg += `one of type ${types.join(", ")}, or ${last}.`;
-  } else types.length === 2 ? msg += `one of type ${types[0]} or ${types[1]}.` : msg += `of type ${types[0]}.`;
+function message(msg, actual, ...types2) {
+  if (types2.length > 2) {
+    const last = types2.pop();
+    msg += `one of type ${types2.join(", ")}, or ${last}.`;
+  } else types2.length === 2 ? msg += `one of type ${types2[0]} or ${types2[1]}.` : msg += `of type ${types2[0]}.`;
   return actual == null ? msg += ` Received ${actual}` : typeof actual == "function" && actual.name ? msg += ` Received function ${actual.name}` : typeof actual == "object" && actual != null && actual.constructor?.name && (msg += ` Received an instance of ${actual.constructor.name}`), msg;
 }
 __name(message, "message");
-var invalidKeyInput = /* @__PURE__ */ __name((actual, ...types) => message("Key must be ", actual, ...types), "invalidKeyInput");
+var invalidKeyInput = /* @__PURE__ */ __name((actual, ...types2) => message("Key must be ", actual, ...types2), "invalidKeyInput");
 function invalidKeyType(alg, actual, secret) {
-  const types = ["CryptoKey", "KeyObject", "JSON Web Key"];
-  return secret && types.push("Uint8Array"), new TypeError(message(`Key for the ${alg} algorithm must be `, actual, ...types));
+  const types2 = ["CryptoKey", "KeyObject", "JSON Web Key"];
+  return secret && types2.push("Uint8Array"), new TypeError(message(`Key for the ${alg} algorithm must be `, actual, ...types2));
 }
 __name(invalidKeyType, "invalidKeyType");
 var unusable = /* @__PURE__ */ __name((name, prop = "algorithm.name") => new TypeError(`CryptoKey does not support this operation, its ${prop} must be ${name}`), "unusable");
@@ -21296,7 +21388,7 @@ async function requestRelink(env, owner, input) {
 }
 __name(requestRelink, "requestRelink");
 async function approveRelink(env, admin, input) {
-  assert((env.ADMIN_GITHUB_IDS || "").split(",").map((x) => x.trim()).includes(String(admin.github_id)), 403, "admin_required");
+  assert(admin.admin_authenticated === true || (env.ADMIN_GITHUB_IDS || "").split(",").map((x) => x.trim()).includes(String(admin.github_id)), 403, "admin_required");
   const r = await env.DB.prepare("SELECT * FROM v5_relinks WHERE id=? AND expires_at>? AND approved_at IS NULL").bind(input.request_id, now()).first();
   assert(r, 409, "request_used_or_expired");
   const devices = (await env.DB.prepare("SELECT * FROM v5_devices WHERE id IN (?,?) AND account_id=? AND revoked_at IS NULL").bind(r.old_device_id, r.new_device_id, r.account_id).all()).results;
@@ -21514,67 +21606,69 @@ __name(listAll, "listAll");
 async function processMonthlyEvent(env, stripe, event) {
   assert(event.livemode === (env.PAYMENTS_MODE === "live") && (!event.account || event.account === env.STRIPE_ACCOUNT_ID), 400, "event_account_or_mode_rejected");
   if (!events.has(event.type)) return { ignored: true };
-  if (await env.DB.prepare("SELECT id FROM v5_webhook_events WHERE id=?").bind(event.id).first()) return { duplicate: true };
-  assert((await stripe.accounts.retrieve()).id === env.STRIPE_ACCOUNT_ID, 503, "stripe_account_mismatch");
+  if (await webhookStage("duplicate_receipt", () => env.DB.prepare("SELECT id FROM v5_webhook_events WHERE id=?").bind(event.id).first())) return { duplicate: true };
+  assert((await webhookStage("stripe_account", () => stripe.accounts.retrieve())).id === env.STRIPE_ACCOUNT_ID, 503, "stripe_account_mismatch");
   const object = event.data.object;
   let paymentIntent = id(object.payment_intent);
-  if (!paymentIntent && object.charge) paymentIntent = id((await stripe.charges.retrieve(id(object.charge))).payment_intent);
-  let mapped = paymentIntent ? await env.DB.prepare("SELECT attempt_id,invoice_id FROM v5_invoice_payments WHERE payment_intent=? AND mode=?").bind(paymentIntent, env.PAYMENTS_MODE).first() : null;
+  if (!paymentIntent && object.charge) paymentIntent = id((await webhookStage("event_lookup", () => stripe.charges.retrieve(id(object.charge)))).payment_intent);
+  let mapped = paymentIntent ? await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT attempt_id,invoice_id FROM v5_invoice_payments WHERE payment_intent=? AND mode=?").bind(paymentIntent, env.PAYMENTS_MODE).first()) : null;
   let subscriptionId = event.type.startsWith("customer.subscription.") ? object.id : id(object.subscription) || id(object.parent?.subscription_details?.subscription);
   let invoiceId = mapped?.invoice_id || (object.object === "invoice" ? object.id : id(object.invoice));
-  if (!invoiceId && object.charge) invoiceId = id((await stripe.charges.retrieve(id(object.charge))).invoice);
+  if (!invoiceId && object.charge) invoiceId = id((await webhookStage("event_lookup", () => stripe.charges.retrieve(id(object.charge)))).invoice);
   if (!invoiceId && object.payment_intent) {
-    const charges = await stripe.charges.list({ payment_intent: id(object.payment_intent), limit: 2 });
+    const charges = await webhookStage("event_lookup", () => stripe.charges.list({ payment_intent: id(object.payment_intent), limit: 2 }));
     assert(!charges.has_more, 503, "ambiguous_charge");
     invoiceId = id(charges.data[0]?.invoice);
   }
   if (!subscriptionId && invoiceId) {
-    const invoice = await stripe.invoices.retrieve(invoiceId);
+    const invoice = await webhookStage("event_lookup", () => stripe.invoices.retrieve(invoiceId));
     subscriptionId = id(invoice.parent?.subscription_details?.subscription) || id(invoice.subscription);
   }
-  let attempt = event.type.startsWith("checkout.session.") ? await env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(object.metadata?.attempt_id || "").first() : null;
-  if (!attempt && mapped) attempt = await env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(mapped.attempt_id).first();
-  if (!attempt && subscriptionId) attempt = await env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE subscription_id=?").bind(subscriptionId).first();
+  let attempt = event.type.startsWith("checkout.session.") ? await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(object.metadata?.attempt_id || "").first()) : null;
+  if (!attempt && mapped) attempt = await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(mapped.attempt_id).first());
+  if (!attempt && subscriptionId) attempt = await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE subscription_id=?").bind(subscriptionId).first());
   if (!attempt && subscriptionId) {
-    const sub = await stripe.subscriptions.retrieve(subscriptionId);
-    attempt = await env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(sub.metadata?.attempt_id || "").first();
+    const sub = await webhookStage("subscription", () => stripe.subscriptions.retrieve(subscriptionId));
+    attempt = await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(sub.metadata?.attempt_id || "").first());
   }
-  if (!attempt) return legacyEvent(env, stripe, event);
+  if (!attempt) return webhookStage("legacy_fulfillment", () => legacyEvent(env, stripe, event));
   assert(attempt.mode === env.PAYMENTS_MODE && attempt.stripe_account === env.STRIPE_ACCOUNT_ID, 409, "attempt_mode_mismatch");
   const lock = token();
-  assert(await env.DB.prepare("UPDATE v5_checkout_attempts SET lock_token=?,lock_until=? WHERE id=? AND lock_until<? RETURNING id").bind(lock, now() + 300, attempt.id, now()).first(), 503, "attempt_busy_retry");
+  assert(await webhookStage("acquire_lock", () => env.DB.prepare("UPDATE v5_checkout_attempts SET lock_token=?,lock_until=? WHERE id=? AND lock_until<? RETURNING id").bind(lock, now() + 300, attempt.id, now()).first()), 503, "attempt_busy_retry");
   try {
     assert(attempt.session_id, 503, "checkout_binding_pending");
-    const session = await stripe.checkout.sessions.retrieve(attempt.session_id);
-    assert(session.id === attempt.session_id && session.mode === "subscription" && session.livemode === event.livemode && session.client_reference_id === attempt.id && session.metadata?.attempt_id === attempt.id && session.metadata?.device_id === attempt.device_id && session.metadata?.account_id === attempt.account_id, 409, "session_verification_failed");
+    const session = await webhookStage("session", () => stripe.checkout.sessions.retrieve(attempt.session_id));
+    await webhookStage("session", () => assert(session.id === attempt.session_id && session.mode === "subscription" && session.livemode === event.livemode && session.client_reference_id === attempt.id && session.metadata?.attempt_id === attempt.id && session.metadata?.device_id === attempt.device_id && session.metadata?.account_id === attempt.account_id, 409, "session_verification_failed"));
     subscriptionId = id(session.subscription);
     let paidThrough = 0, subscriptionStatus = null, cancelAtEnd = false;
     const paymentMaps = [];
     if (subscriptionId) {
-      const sub = await stripe.subscriptions.retrieve(subscriptionId);
+      const sub = await webhookStage("subscription", () => stripe.subscriptions.retrieve(subscriptionId));
       subscriptionStatus = sub.status || "unknown";
       cancelAtEnd = !!sub.cancel_at_period_end;
       assert(!attempt.subscription_id || attempt.subscription_id === sub.id, 409, "subscription_mismatch");
-      const items = sub.items?.data || [];
-      assert(sub.livemode === event.livemode && sub.metadata?.attempt_id === attempt.id && sub.metadata?.device_id === attempt.device_id && sub.metadata?.account_id === attempt.account_id && items.length === 1 && !sub.items.has_more && items[0].quantity === 1 && items[0].price.id === attempt.price_id && id(items[0].price.product) === attempt.product_id, 409, "subscription_verification_failed");
-      const invoices = await listAll((p) => stripe.invoices.list(p), { subscription: sub.id });
+      await webhookStage("subscription", () => {
+        const items = sub.items?.data || [];
+        assert(sub.livemode === event.livemode && sub.metadata?.attempt_id === attempt.id && sub.metadata?.device_id === attempt.device_id && sub.metadata?.account_id === attempt.account_id && items.length === 1 && !sub.items.has_more && items[0].quantity === 1 && items[0].price.id === attempt.price_id && id(items[0].price.product) === attempt.product_id, 409, "subscription_verification_failed");
+      });
+      const invoices = await webhookStage("invoices", () => listAll((p) => stripe.invoices.list(p), { subscription: sub.id }));
       for (const invoice of invoices) {
         if (invoice.status !== "paid" || invoice.amount_paid !== 500 || invoice.currency !== "usd" || invoice.livemode !== event.livemode) continue;
-        const lines = await stripe.invoices.listLineItems(invoice.id, { limit: 2 });
+        const lines = await webhookStage("invoice_lines", () => stripe.invoices.listLineItems(invoice.id, { limit: 2 }));
         assert(!lines.has_more && lines.data.length === 1, 409, "invoice_lines_rejected");
         const line = lines.data[0], price = id(line.pricing?.price_details?.price) || line.price?.id, product = id(line.pricing?.price_details?.product) || id(line.price?.product);
         assert(price === attempt.price_id && product === attempt.product_id && line.quantity === 1 && line.amount === 500 && line.currency === "usd" && Number.isSafeInteger(line.period?.end), 409, "invoice_verification_failed");
-        const payments = await listAll((p) => stripe.invoicePayments.list(p), { invoice: invoice.id });
+        const payments = await webhookStage("invoice_payments", () => listAll((p) => stripe.invoicePayments.list(p), { invoice: invoice.id }));
         let valid = false, blocked = false;
         for (const payment of payments) {
           if (payment.status !== "paid" || payment.payment?.type !== "payment_intent") continue;
-          const pi = await stripe.paymentIntents.retrieve(id(payment.payment.payment_intent));
-          assert(pi.status === "succeeded" && pi.currency === "usd" && pi.livemode === event.livemode && pi.amount_received === 500, 409, "invoice_payment_rejected");
+          const pi = await webhookStage("payment_intent", () => stripe.paymentIntents.retrieve(id(payment.payment.payment_intent)));
+          await webhookStage("payment_intent", () => assert(pi.status === "succeeded" && pi.currency === "usd" && pi.livemode === event.livemode && pi.amount_received === 500, 409, "invoice_payment_rejected"));
           paymentMaps.push({ payment_intent: pi.id, invoice_id: invoice.id });
-          const charges = await listAll((p) => stripe.charges.list(p), { payment_intent: pi.id });
+          const charges = await webhookStage("charges", () => listAll((p) => stripe.charges.list(p), { payment_intent: pi.id }));
           assert(charges.length > 0, 409, "invoice_charge_missing");
           for (const charge of charges) {
-            const refunds = await listAll((p) => stripe.refunds.list(p), { charge: charge.id }), disputes = await listAll((p) => stripe.disputes.list(p), { charge: charge.id });
+            const refunds = await webhookStage("refunds", () => listAll((p) => stripe.refunds.list(p), { charge: charge.id })), disputes = await webhookStage("disputes", () => listAll((p) => stripe.disputes.list(p), { charge: charge.id }));
             if (charge.refunded || charge.amount_refunded > 0 || refunds.some((r) => ["succeeded", "pending", "requires_action"].includes(r.status)) || disputes.some((d) => !["won", "warning_closed"].includes(d.status))) blocked = true;
           }
           valid = true;
@@ -21589,31 +21683,31 @@ async function processMonthlyEvent(env, stripe, event) {
       env.DB.prepare("INSERT OR IGNORE INTO v5_webhook_events SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM v5_checkout_attempts WHERE id=? AND lock_token=?)").bind(event.id, attempt.id, event.type, now(), attempt.id, lock)
     ];
     for (const payment of paymentMaps) updates.push(env.DB.prepare("INSERT OR IGNORE INTO v5_invoice_payments(payment_intent,attempt_id,invoice_id,mode) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM v5_checkout_attempts WHERE id=? AND lock_token=?)").bind(payment.payment_intent, attempt.id, payment.invoice_id, env.PAYMENTS_MODE, attempt.id, lock));
-    const result = await env.DB.batch(updates);
-    assert(result[0].meta.changes === 1, 503, "attempt_lock_lost");
+    const result = await webhookStage("fulfillment", () => env.DB.batch(updates));
+    await webhookStage("fulfillment", () => assert(result[0].meta.changes === 1, 503, "attempt_lock_lost"));
     return { received: true };
   } finally {
-    await env.DB.prepare("UPDATE v5_checkout_attempts SET lock_token=NULL,lock_until=0 WHERE id=? AND lock_token=?").bind(attempt.id, lock).run();
+    await webhookStage("release_lock", () => env.DB.prepare("UPDATE v5_checkout_attempts SET lock_token=NULL,lock_until=0 WHERE id=? AND lock_token=?").bind(attempt.id, lock).run());
   }
 }
 __name(processMonthlyEvent, "processMonthlyEvent");
 async function monthlyWebhook(request, env, client) {
   assert(env.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_"), 503, "webhook_not_configured");
-  const stripe = client || stripeClient2(env), raw = await boundedText(request, 1048576);
+  const stripe = client || await webhookStage("stripe_client", () => stripeClient2(env)), raw = await webhookStage("raw_body", () => boundedText(request, 1048576));
   let event;
   try {
-    event = await stripe.webhooks.constructEventAsync(raw, request.headers.get("stripe-signature") || "", env.STRIPE_WEBHOOK_SECRET, 300, stripe_esm_worker_default.createSubtleCryptoProvider());
+    event = await webhookStage("signature", () => stripe.webhooks.constructEventAsync(raw, request.headers.get("stripe-signature") || "", env.STRIPE_WEBHOOK_SECRET, 300, stripe_esm_worker_default.createSubtleCryptoProvider()));
   } catch {
     throw new HttpError(400, "invalid_webhook_signature");
   }
-  return processMonthlyEvent(env, stripe, event);
+  return webhookStage("event_validation", () => processMonthlyEvent(env, stripe, event));
 }
 __name(monthlyWebhook, "monthlyWebhook");
 
 // backend/admin.mjs
 async function complimentary(env, owner, input) {
   const admins = (env.ADMIN_GITHUB_IDS || "").split(",").map((x) => x.trim()).filter(Boolean);
-  assert(admins.includes(String(owner.github_id)), 403, "admin_required");
+  assert(owner.admin_authenticated === true || admins.includes(String(owner.github_id)), 403, "admin_required");
   assert(typeof input.reason === "string" && input.reason.trim().length >= 5 && input.reason.length <= 500, 400, "reason_required");
   assert(["grant", "revoke"].includes(input.action), 400, "invalid_action");
   const dev = await env.DB.prepare("SELECT * FROM v5_devices WHERE installation_id=?").bind(input.device_number).first();
@@ -21642,15 +21736,25 @@ var worker_default = { async fetch(request, bindings) {
     const path = decoded.replace(/\/+/g, "/").replace(/\/$/, "");
     assert(env.DB, 503, "database_not_configured");
     assert(url.origin === env.SITE_ORIGIN, 403, "host_rejected");
-    await ensureSchema(env.DB);
+    await (path === "/api/stripe/webhook" ? webhookStage("schema", () => ensureSchema(env.DB)) : ensureSchema(env.DB));
     const bearer = request.headers.get("Authorization")?.replace(/^Bearer /, "") || "";
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (path === "/api/config" && request.method === "GET") return json({ enabled: env.PURCHASES_ENABLED === "true" && (env.PAYMENTS_MODE === "test" || env.LIVE_PAYMENTS_APPROVED === "true") && !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET), monthly_amount: 500, currency: "usd" });
+    if (path === "/api/admin/login" && request.method === "POST") return await adminLogin(request, env, ip);
+    if (path === "/api/admin/logout" && request.method === "POST") return await adminLogout(request, env);
+    if (path === "/admin" || path === "/admin/index.html") {
+      try {
+        await requireAdmin(request, env);
+      } catch (error) {
+        if (error instanceof HttpError && (error.status === 401 || error.status === 503)) return new Response(loginPage, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" } });
+        throw error;
+      }
+    }
     if (path === "/api/auth/start" && request.method === "GET") {
       await rate(env, "v5-auth:" + ip, 10, 600);
-      return startAuth(request, env);
+      return await startAuth(request, env);
     }
-    if (path === "/api/auth/callback" && request.method === "GET") return finishAuth(request, env);
+    if (path === "/api/auth/callback" && request.method === "GET") return await finishAuth(request, env);
     if (path === "/api/account" && request.method === "GET") {
       const owner = await account(request, env);
       return json({ id: owner.id, login: owner.login });
@@ -21658,6 +21762,10 @@ var worker_default = { async fetch(request, bindings) {
     if (path === "/api/auth/logout" && request.method === "POST") {
       sameOrigin(request, env);
       return logout(request, env);
+    }
+    if (path === "/api/device/register" && request.method === "POST") {
+      await rate(env, "v5-register:" + ip, 60, 60);
+      return json(await registerDevice(env, await body(request), bearer));
     }
     if (path === "/api/device/pair" && request.method === "POST") {
       await rate(env, "v5-init:" + ip, 60, 60);
@@ -21720,14 +21828,14 @@ var worker_default = { async fetch(request, bindings) {
         const phone = await phoneSession(request, env);
         assert(phone, 401, "pairing_required");
         owner = { id: phone.account_id };
-      } else owner = await account(request, env);
+      } else owner = await requireAdmin(request, env);
       await rate(env, "relink:" + owner.id, 10, 600);
       const input = await body(request);
       return json(await (path === "/api/relink/request" ? requestRelink : approveRelink)(env, owner, input));
     }
     if (path === "/api/admin/complimentary" && request.method === "POST") {
       sameOrigin(request, env);
-      const owner = await account(request, env);
+      const owner = await requireAdmin(request, env);
       await rate(env, "v5-admin:" + owner.id, 30, 60);
       return json(await complimentary(env, owner, await body(request)));
     }
@@ -21801,8 +21909,7 @@ var worker_default = { async fetch(request, bindings) {
       return json(await stripe.billingPortal.sessions.create({ customer, return_url: env.SITE_ORIGIN + "/buy" }), 200, sessionCookieValue ? { "Set-Cookie": sessionCookieValue } : {});
     }
     if (path.startsWith("/admin") || path.startsWith("/api/admin/")) {
-      const owner = await account(request, env);
-      assert((env.ADMIN_GITHUB_IDS || "").split(",").map((x) => x.trim()).includes(String(owner.github_id)), 403, "admin_required");
+      const owner = await requireAdmin(request, env);
       await rate(env, "v5-admin-read:" + owner.id, 60, 60);
       if (path === "/api/admin/device" && request.method === "GET") {
         const dev = await env.DB.prepare("SELECT id,installation_id,account_id,created_at,revoked_at,canceled_at FROM v5_devices WHERE installation_id=?").bind(url.searchParams.get("device_number")).first();
@@ -21811,15 +21918,23 @@ var worker_default = { async fetch(request, bindings) {
         const billing = (await env.DB.prepare("SELECT id,subscription_id,state,subscription_status,cancel_at_period_end,paid_through FROM v5_checkout_attempts WHERE COALESCE(access_device_id,device_id)=? AND mode=?").bind(dev.id, env.PAYMENTS_MODE).all()).results;
         const audit = (await env.DB.prepare("SELECT actor,action,reason,created_at FROM v5_audit WHERE device_id=? ORDER BY created_at DESC LIMIT 50").bind(dev.id).all()).results;
         const access = await deviceGrants(env, dev), monthly = grants.filter((g) => g.kind === "monthly" && !g.revoked_at).map((g) => g.expires_at || 0);
-        return json({ device: dev, access: { ...access.grants, type: access.rows.some((g) => g.kind === "lifetime") ? "lifetime" : access.rows.some((g) => g.kind === "complimentary") ? "complimentary" : access.grants.plus ? "monthly" : "none", status: dev.revoked_at ? "revoked" : access.grants.plus ? "active" : grants.length ? "expired" : "unpaid", paid_through: monthly.length ? Math.max(...monthly) : null }, grants, billing, audit });
+        return json({ device: dev, access: { ...access.grants, type: access.rows.some((g) => g.sku === "plus" && g.kind === "lifetime") ? "lifetime" : access.rows.some((g) => g.sku === "plus" && g.kind === "complimentary") ? "complimentary" : access.grants.plus ? "monthly" : "none", status: dev.revoked_at ? "revoked" : access.grants.plus ? "active" : grants.length ? "expired" : "unpaid", paid_through: monthly.length ? Math.max(...monthly) : null }, grants, billing, audit });
       }
     }
     if (path === "/home" || path.startsWith("/home/")) return new Response("Not found", { status: 404 });
     if (path === "") return new Response(null, { status: 302, headers: { Location: "/buy" } });
     if (path.startsWith("/api/")) throw new HttpError(404, "not_found");
     assert(env.ASSETS, 503, "assets_not_configured");
-    return env.ASSETS.fetch(request);
+    const asset = await env.ASSETS.fetch(request);
+    if (path.startsWith("/admin")) {
+      const headers = new Headers(asset.headers);
+      headers.set("Cache-Control", "no-store");
+      headers.set("X-Frame-Options", "DENY");
+      return new Response(asset.body, { status: asset.status, headers });
+    }
+    return asset;
   } catch (error) {
+    if (new URL(request.url).pathname.replace(/\/$/, "") === "/api/stripe/webhook") logWebhookFailure(error);
     return json({ error: error instanceof HttpError ? error.message : "service_unavailable" }, error instanceof HttpError ? error.status : 503);
   }
 } };

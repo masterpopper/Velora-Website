@@ -10,7 +10,7 @@ export async function requestRelink(env,owner,input){
  const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO v5_relinks(id,account_id,old_device_id,new_device_id,expires_at,reason) VALUES(?,?,?,?,?,?)').bind(id,owner.id,source.id,pairing.device_id,now()+600,input.reason.trim()).run();return {request_id:id,expires_in:600};
 }
 export async function approveRelink(env,admin,input){
- assert((env.ADMIN_GITHUB_IDS||'').split(',').map(x=>x.trim()).includes(String(admin.github_id)),403,'admin_required');
+ assert(admin.admin_authenticated===true||(env.ADMIN_GITHUB_IDS||'').split(',').map(x=>x.trim()).includes(String(admin.github_id)),403,'admin_required');
  const r=await env.DB.prepare('SELECT * FROM v5_relinks WHERE id=? AND expires_at>? AND approved_at IS NULL').bind(input.request_id,now()).first();assert(r,409,'request_used_or_expired');
  const devices=(await env.DB.prepare('SELECT * FROM v5_devices WHERE id IN (?,?) AND account_id=? AND revoked_at IS NULL').bind(r.old_device_id,r.new_device_id,r.account_id).all()).results;assert(devices.length===2,409,'ownership_changed');
  assert(!await env.DB.prepare('SELECT id FROM v5_grants WHERE device_id=? AND revoked_at IS NULL LIMIT 1').bind(r.new_device_id).first(),409,'replacement_has_access');

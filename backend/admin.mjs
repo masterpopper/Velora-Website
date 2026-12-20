@@ -1,7 +1,7 @@
 import {assert,now} from './security.mjs';
 export async function complimentary(env,owner,input){
  const admins=(env.ADMIN_GITHUB_IDS||'').split(',').map(x=>x.trim()).filter(Boolean);
- assert(admins.includes(String(owner.github_id)),403,'admin_required');
+ assert(owner.admin_authenticated===true||admins.includes(String(owner.github_id)),403,'admin_required');
  assert(typeof input.reason==='string'&&input.reason.trim().length>=5&&input.reason.length<=500,400,'reason_required');
  assert(['grant','revoke'].includes(input.action),400,'invalid_action');
  const dev=await env.DB.prepare('SELECT * FROM v5_devices WHERE installation_id=?').bind(input.device_number).first();

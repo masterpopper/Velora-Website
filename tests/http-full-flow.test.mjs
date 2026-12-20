@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {rea
 test('actual HTTP handler: pairing -> Checkout -> signed webhook -> correct TV JWT and billing portal; admin isolation',async()=>{
  const DB=database();for(const f of readdirSync(new URL('../migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort())if(!f.startsWith('0000'))DB.raw.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const keys=await generateKeyPair('ES256',{extractable:true});
- const env={DB,SITE_ORIGIN:'https://veloratv.app',PAYMENTS_MODE:'test',PURCHASES_ENABLED:'true',STRIPE_ACCOUNT_ID:'acct_fixture',STRIPE_SECRET_KEY:'sk_test_local_fixture',STRIPE_WEBHOOK_SECRET:'whsec_local_fixture',PLUS_PRICE_ID:'price_fixture',PLUS_PRODUCT_ID:'prod_fixture',PAIRING_SECRET:'local_fixture_only_01234567890123456789',ENTITLEMENT_KEY_ID:'fixture-key',ENTITLEMENT_PRIVATE_JWK:JSON.stringify(await exportJWK(keys.privateKey)),ENTITLEMENT_PUBLIC_JWK:JSON.stringify(await exportJWK(keys.publicKey)),ADMIN_GITHUB_IDS:'123'};
+ const env={DB,SITE_ORIGIN:'https://veloratv.app',PAYMENTS_MODE:'test',PURCHASES_ENABLED:'true',STRIPE_ACCOUNT_ID:'acct_fixture',STRIPE_SECRET_KEY:'sk_test_local_fixture',STRIPE_WEBHOOK_SECRET:'whsec_local_fixture',PLUS_PRICE_ID:'price_fixture',PLUS_PRODUCT_ID:'prod_fixture',PAIRING_SECRET:'local_fixture_only_01234567890123456789',ENTITLEMENT_KEY_ID:'fixture-key',ENTITLEMENT_PRIVATE_JWK:JSON.stringify(await exportJWK(keys.privateKey)),ENTITLEMENT_PUBLIC_JWK:JSON.stringify(await exportJWK(keys.publicKey)),ADMIN_GITHUB_IDS:'123',ADMIN_PASSWORD:'LOCAL-fixture-password-strong-0123456789'};
  let session,refunds=[],subscriptionStatus='active';const price={id:'price_fixture',product:'prod_fixture',active:true,livemode:false,currency:'usd',type:'recurring',recurring:{interval:'month',interval_count:1},unit_amount:500,billing_scheme:'per_unit'};
  const page=data=>({object:'list',data,has_more:false});let stripeCalls=0;
  const originalFetch=globalThis.fetch;globalThis.fetch=async(url,opts={})=>{
@@ -34,7 +34,7 @@ test('actual HTTP handler: pairing -> Checkout -> signed webhook -> correct TV J
  const checkout=await worker.fetch(request('/api/checkout',{body:{pair_code:a.manual_code}}),env);const checkoutBody=await checkout.json();assert.equal(checkout.status,200,JSON.stringify(checkoutBody));assert.match(checkoutBody.url,/checkout.stripe.com/);
  const phoneCookie=checkout.headers.get('set-cookie').split(';')[0];
  assert.equal((await (await worker.fetch(request('/api/device/status',{bearer:'a'.repeat(64)}),env)).json()).status,'connected_waiting_for_purchase');
- const sdk=new Stripe('sk_test_local_fixture'),payload=JSON.stringify({id:'evt_http_paid',type:'checkout.session.completed',livemode:false,data:{object:session}}),sig=sdk.webhooks.generateTestHeaderString({payload,secret:env.STRIPE_WEBHOOK_SECRET});
+ const sdk=new Stripe('sk_test_local_fixture'),payload=JSON.stringify({id:'evt_http_paid',api_version:'2026-10-28.endive',type:'checkout.session.completed',livemode:false,data:{object:session}}),sig=sdk.webhooks.generateTestHeaderString({payload,secret:env.STRIPE_WEBHOOK_SECRET});
  const webhook=await worker.fetch(new Request(env.SITE_ORIGIN+'/api/stripe/webhook',{method:'POST',headers:{'stripe-signature':sig},body:payload}),env);assert.equal(webhook.status,200,await webhook.text());
  const status=await (await worker.fetch(request('/api/device/status',{bearer:'a'.repeat(64)}),env)).json();assert.equal(status.status,'active');
  const calls=stripeCalls;await worker.fetch(request('/api/device/status',{bearer:'a'.repeat(64)}),env);assert.equal(stripeCalls,calls);
@@ -42,7 +42,7 @@ test('actual HTTP handler: pairing -> Checkout -> signed webhook -> correct TV J
  assert.equal((await worker.fetch(request('/api/device/entitlements',{bearer:'b'.repeat(64)}),env)).status,409);
  const portal=await worker.fetch(request('/api/billing/portal',{body:{},cookie:phoneCookie}),env);assert.equal(portal.status,200);assert.match((await portal.json()).url,/billing.stripe.com/);
  const duplicate=await worker.fetch(request('/api/checkout',{body:{pair_code:a.manual_code},cookie:phoneCookie}),env);assert.equal(duplicate.status,409);
- await DB.prepare('INSERT INTO accounts VALUES(?,?,?,?)').bind('admin','123','owner',now()).run();const adminToken='c'.repeat(64);await DB.prepare('INSERT INTO sessions VALUES(?,?,?)').bind(await hash(adminToken),'admin',now()+3600).run();const adminCookie='__Host-valora_session='+adminToken;
+ const adminReply=await worker.fetch(request('/api/admin/login',{body:{password:env.ADMIN_PASSWORD}}),env);assert.equal(adminReply.status,200);const adminCookie=adminReply.headers.get('set-cookie').split(';')[0];
  assert.equal((await worker.fetch(request('/api/admin/device?device_number=AAAA-BBBB-CCCC-DDDD',{cookie:adminCookie}),env)).status,200);
  const grant=await worker.fetch(request('/api/admin/complimentary',{body:{device_number:'1111-2222-3333-4444',action:'grant',reason:'Support owner device'},cookie:adminCookie}),env);assert.equal(grant.status,200);
  assert.equal((await (await worker.fetch(request('/api/device/status',{bearer:'b'.repeat(64)}),env)).json()).status,'active');
