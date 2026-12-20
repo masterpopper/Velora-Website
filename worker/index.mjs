@@ -110,19 +110,6 @@ async function account(request, env) {
 }
 __name(account, "account");
 
-// backend/register.mjs
-async function registerDevice(env, input, bearer) {
-  assert(input?.package === "app.velora.tv" && /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/.test(input.installation_id || ""), 400, "invalid_device_request");
-  assert(/^[a-f0-9]{64}$/.test(bearer || ""), 401, "invalid_device");
-  const digest = await hash(bearer);
-  await env.DB.prepare("INSERT OR IGNORE INTO v5_devices(id,installation_id,token_hash,created_at) VALUES(?,?,?,?)").bind(crypto.randomUUID(), input.installation_id, digest, now()).run();
-  const device = await env.DB.prepare("SELECT id,installation_id,token_hash,revoked_at FROM v5_devices WHERE installation_id=?").bind(input.installation_id).first();
-  assert(device && device.token_hash === digest, 401, "invalid_device");
-  assert(!device.revoked_at, 401, "device_revoked");
-  return { device_id: device.id, device_number: device.installation_id };
-}
-__name(registerDevice, "registerDevice");
-
 // backend/admin-auth.mjs
 function configured(env) {
   assert(typeof env.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length >= 24 && env.ADMIN_PASSWORD.length <= 256, 503, "admin_password_not_configured");
@@ -171,38 +158,7 @@ async function adminLogout(request, env) {
 __name(adminLogout, "adminLogout");
 var loginPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Velora admin sign-in</title><style>body{background:#101114;color:#f6f3ef;font:16px/1.6 system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{width:min(380px,85vw);padding:30px;border:1px solid #62513d;border-radius:16px;background:#1c1b1d}h1{font-size:28px}label,input,button{display:block;width:100%;box-sizing:border-box}input{margin:10px 0 20px;padding:14px;font:inherit;background:#101114;color:white;border:1px solid #62513d;border-radius:8px}button{padding:14px;background:#e5c18d;border:0;border-radius:8px;font:inherit;font-weight:650}p{color:#b8b0aa;font-size:14px}</style></head><body><main><h1>Velora administration</h1><p>Owner access only.</p><form><label for="password">Admin password</label><input id="password" type="password" autocomplete="current-password" required maxlength="256"><button>Sign in</button></form><p id="status" role="status"></p></main><script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=document.querySelector('button');button.disabled=true;try{const r=await fetch('/api/admin/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.querySelector('input').value})});document.querySelector('input').value='';const d=await r.json();if(!r.ok)throw Error(r.status===429?'Too many attempts. Try again later.':d.error==='admin_password_not_configured'?'Admin login has not been configured.':'Unable to sign in. Check your password.');location.replace('/admin');}catch(x){document.querySelector('#status').textContent=x.message;button.disabled=false;}};<\/script></body></html>`;
 
-// backend/webhook-diagnostics.mjs
-var stages = /* @__PURE__ */ new Set(["request", "schema", "stripe_client", "raw_body", "signature", "event_validation", "duplicate_receipt", "stripe_account", "event_lookup", "attempt_lookup", "legacy_fulfillment", "acquire_lock", "session", "subscription", "invoices", "invoice_lines", "invoice_payments", "payment_intent", "charges", "refunds", "disputes", "fulfillment", "release_lock"]);
-var tagged = /* @__PURE__ */ new WeakMap();
-async function webhookStage(stage, operation) {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error && typeof error === "object" && !tagged.has(error)) tagged.set(error, stages.has(stage) ? stage : "request");
-    throw error;
-  }
-}
-__name(webhookStage, "webhookStage");
-var types = /* @__PURE__ */ new Set(["HttpError", "TypeError", "ReferenceError", "RangeError", "SyntaxError", "StripeAuthenticationError", "StripePermissionError", "StripeInvalidRequestError", "StripeRateLimitError", "StripeConnectionError", "StripeAPIError", "StripeSignatureVerificationError"]);
-function webhookDiagnostic(error) {
-  const type = types.has(error?.type) ? error.type : types.has(error?.constructor?.name) ? error.constructor.name : "OtherError";
-  let category = "internal_error";
-  if (type === "HttpError") category = error.status >= 500 ? "service_check_failed" : "request_rejected";
-  else if (type === "StripePermissionError") category = "stripe_permission_error";
-  else if (type === "StripeAuthenticationError") category = "stripe_authentication_error";
-  else if (type.startsWith("Stripe")) category = "stripe_api_error";
-  else if (type === "TypeError") category = "type_error";
-  else if (type === "ReferenceError") category = "reference_error";
-  else if (/D1_ERROR|SQLITE_|no such table|no such column|constraint failed|too many SQL queries/i.test(String(error?.message || ""))) category = "database_error";
-  return { stage: tagged.get(error) || "request", error: category, type };
-}
-__name(webhookDiagnostic, "webhookDiagnostic");
-function logWebhookFailure(error) {
-  console.error(JSON.stringify(webhookDiagnostic(error)));
-}
-__name(logWebhookFailure, "logWebhookFailure");
-
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Types.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
   api: "api.stripe.com",
   files: "files.stripe.com",
@@ -210,7 +166,7 @@ var DEFAULT_BASE_ADDRESSES = {
   meter_events: "meter-events.stripe.com"
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/utils.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/utils.js
 function queryStringifyRequestData(data) {
   return stringifyRequestData(data);
 }
@@ -516,7 +472,7 @@ ${callerFrames}`;
 }
 __name(attachCallSiteToError, "attachCallSiteToError");
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/net/HttpClient.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/net/HttpClient.js
 var HttpClient = class _HttpClient {
   static {
     __name(this, "HttpClient");
@@ -594,7 +550,7 @@ var HttpClientResponseBodyError = class extends Error {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/net/FetchHttpClient.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/net/FetchHttpClient.js
 var NOOP_REQUEST_TIMEOUT = {
   guard: /* @__PURE__ */ __name((promise) => promise, "guard"),
   release: /* @__PURE__ */ __name(() => {
@@ -760,7 +716,7 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/crypto/CryptoProvider.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/crypto/CryptoProvider.js
 var CryptoProvider = class {
   static {
     __name(this, "CryptoProvider");
@@ -809,7 +765,7 @@ var CryptoProviderOnlySupportsAsyncError = class extends Error {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/crypto/SubtleCryptoProvider.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/crypto/SubtleCryptoProvider.js
 var SubtleCryptoProvider = class extends CryptoProvider {
   static {
     __name(this, "SubtleCryptoProvider");
@@ -851,7 +807,7 @@ for (let i = 0; i < byteHexMapping.length; i++) {
   byteHexMapping[i] = i.toString(16).padStart(2, "0");
 }
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/platform/PlatformFunctions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/platform/PlatformFunctions.js
 var PlatformFunctions = class {
   static {
     __name(this, "PlatformFunctions");
@@ -983,7 +939,7 @@ var PlatformFunctions = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/StripeEmitter.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/StripeEmitter.js
 var _StripeEvent = class extends Event {
   static {
     __name(this, "_StripeEvent");
@@ -1027,7 +983,7 @@ var StripeEmitter = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/platform/WebPlatformFunctions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/platform/WebPlatformFunctions.js
 var WebPlatformFunctions = class extends PlatformFunctions {
   static {
     __name(this, "WebPlatformFunctions");
@@ -1061,7 +1017,7 @@ var WebPlatformFunctions = class extends PlatformFunctions {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Decimal.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Decimal.js
 var ROUNDING_PRESETS = {
   "ubb-usage-count": { mode: "significant-figures", value: 15 },
   "v1-api": { mode: "decimal-places", value: 12 }
@@ -1768,7 +1724,7 @@ var Decimal = {
   zero: new DecimalImpl(0n, 0)
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Error.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Error.js
 var Error_exports = {};
 __export(Error_exports, {
   AlreadyCanceledError: () => AlreadyCanceledError,
@@ -2238,7 +2194,7 @@ var VerificationNotInitiatedError = class extends StripeError {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/RequestSender.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/RequestSender.js
 var STRIPE_NOTICE_SUPPRESSION_MESSAGE = "To suppress Stripe notices in test and sandbox environments, set the STRIPE_SUPPRESS_NOTICES environment variable to true.";
 var RequestSender = class _RequestSender {
   static {
@@ -2664,7 +2620,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/V2Coercion.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/V2Coercion.js
 var coerceV2RequestDiscriminatedUnion = /* @__PURE__ */ __name((data, schema) => {
   if (typeof data !== "object" || Array.isArray(data)) {
     return data;
@@ -2780,7 +2736,7 @@ var coerceV2ResponseData = /* @__PURE__ */ __name((data, schema) => {
   }
 }, "coerceV2ResponseData");
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/autoPagination.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/autoPagination.js
 var V1Iterator = class {
   static {
     __name(this, "V1Iterator");
@@ -3089,7 +3045,7 @@ function wrapAsyncIteratorWithCallback(asyncIteratorNext, onItem) {
 }
 __name(wrapAsyncIteratorWithCallback, "wrapAsyncIteratorWithCallback");
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/StripeResource.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/StripeResource.js
 var StripeResource = class {
   static {
     __name(this, "StripeResource");
@@ -3179,7 +3135,7 @@ var StripeResource = class {
 };
 StripeResource.MAX_BUFFERED_REQUEST_METRICS = 100;
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/StripeContext.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/StripeContext.js
 var StripeContext = class _StripeContext {
   static {
     __name(this, "StripeContext");
@@ -3232,7 +3188,7 @@ var StripeContext = class _StripeContext {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Webhooks.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/Webhooks.js
 function createWebhooks(platformFunctions) {
   function buildEvent(jsonPayload) {
     if (jsonPayload && jsonPayload.object === "v2.core.event") {
@@ -3542,11 +3498,11 @@ Learn more: https://docs.stripe.com/webhooks/signature`;
 }
 __name(createWebhooks, "createWebhooks");
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/apiVersion.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/apiVersion.js
 var ApiVersion = "2026-11-18.endive";
 var ApiMajorVersion = "endive";
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources.js
 var resources_exports = {};
 __export(resources_exports, {
   Account: () => AccountResource3,
@@ -3629,7 +3585,7 @@ __export(resources_exports, {
   WebhookEndpoints: () => WebhookEndpointResource
 });
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/ResourceNamespace.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/ResourceNamespace.js
 function ResourceNamespace(stripe, resources) {
   for (const name in resources) {
     if (!Object.prototype.hasOwnProperty.call(resources, name)) {
@@ -3648,7 +3604,7 @@ function resourceNamespace(namespace, resources) {
 }
 __name(resourceNamespace, "resourceNamespace");
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/AccountLinks.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/AccountLinks.js
 var AccountLinkResource = class extends StripeResource {
   static {
     __name(this, "AccountLinkResource");
@@ -3662,7 +3618,7 @@ var AccountLinkResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/AccountTokens.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/AccountTokens.js
 var AccountTokenResource = class extends StripeResource {
   static {
     __name(this, "AccountTokenResource");
@@ -3707,7 +3663,7 @@ var AccountTokenResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FinancialConnections/Accounts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FinancialConnections/Accounts.js
 var AccountResource = class extends StripeResource {
   static {
     __name(this, "AccountResource");
@@ -3760,7 +3716,7 @@ var AccountResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Accounts/Persons.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Accounts/Persons.js
 var PersonResource = class extends StripeResource {
   static {
     __name(this, "PersonResource");
@@ -3869,7 +3825,7 @@ var PersonResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Accounts/PersonTokens.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Accounts/PersonTokens.js
 var PersonTokenResource = class extends StripeResource {
   static {
     __name(this, "PersonTokenResource");
@@ -3902,7 +3858,7 @@ var PersonTokenResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Accounts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Accounts.js
 var AccountResource2 = class extends StripeResource {
   static {
     __name(this, "AccountResource");
@@ -4097,7 +4053,7 @@ var AccountResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Entitlements/ActiveEntitlements.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Entitlements/ActiveEntitlements.js
 var ActiveEntitlementResource = class extends StripeResource {
   static {
     __name(this, "ActiveEntitlementResource");
@@ -4118,7 +4074,7 @@ var ActiveEntitlementResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/Adjustments.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/Adjustments.js
 var AdjustmentResource = class extends StripeResource {
   static {
     __name(this, "AdjustmentResource");
@@ -4139,7 +4095,7 @@ var AdjustmentResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/Alerts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/Alerts.js
 var AlertResource = class extends StripeResource {
   static {
     __name(this, "AlertResource");
@@ -4184,7 +4140,7 @@ var AlertResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Associations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Associations.js
 var AssociationResource = class extends StripeResource {
   static {
     __name(this, "AssociationResource");
@@ -4197,7 +4153,7 @@ var AssociationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ThreeDSecure/Authentications.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ThreeDSecure/Authentications.js
 var AuthenticationResource = class extends StripeResource {
   static {
     __name(this, "AuthenticationResource");
@@ -4239,7 +4195,7 @@ var AuthenticationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Authorizations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Authorizations.js
 var AuthorizationResource = class extends StripeResource {
   static {
     __name(this, "AuthorizationResource");
@@ -5112,7 +5068,7 @@ var AuthorizationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/Authorizations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/Authorizations.js
 var AuthorizationResource2 = class extends StripeResource {
   static {
     __name(this, "AuthorizationResource");
@@ -6429,7 +6385,7 @@ var AuthorizationResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Calculations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Calculations.js
 var CalculationResource = class extends StripeResource {
   static {
     __name(this, "CalculationResource");
@@ -6456,7 +6412,7 @@ var CalculationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Cardholders.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Cardholders.js
 var CardholderResource = class extends StripeResource {
   static {
     __name(this, "CardholderResource");
@@ -6489,7 +6445,7 @@ var CardholderResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Cards.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Cards.js
 var CardResource = class extends StripeResource {
   static {
     __name(this, "CardResource");
@@ -6522,7 +6478,7 @@ var CardResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/Cards.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/Cards.js
 var CardResource2 = class extends StripeResource {
   static {
     __name(this, "CardResource");
@@ -6559,7 +6515,7 @@ var CardResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/ClaimableSandboxes.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/ClaimableSandboxes.js
 var ClaimableSandboxResource = class extends StripeResource {
   static {
     __name(this, "ClaimableSandboxResource");
@@ -6589,7 +6545,7 @@ var ClaimableSandboxResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BillingPortal/Configurations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BillingPortal/Configurations.js
 var ConfigurationResource = class extends StripeResource {
   static {
     __name(this, "ConfigurationResource");
@@ -6622,7 +6578,7 @@ var ConfigurationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/Configurations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/Configurations.js
 var ConfigurationResource2 = class extends StripeResource {
   static {
     __name(this, "ConfigurationResource");
@@ -6661,7 +6617,7 @@ var ConfigurationResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/ConfirmationTokens.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/ConfirmationTokens.js
 var ConfirmationTokenResource = class extends StripeResource {
   static {
     __name(this, "ConfirmationTokenResource");
@@ -6674,7 +6630,7 @@ var ConfirmationTokenResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/ConnectionTokens.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/ConnectionTokens.js
 var ConnectionTokenResource = class extends StripeResource {
   static {
     __name(this, "ConnectionTokenResource");
@@ -6687,7 +6643,7 @@ var ConnectionTokenResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/CreditBalanceSummary.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/CreditBalanceSummary.js
 var CreditBalanceSummaryResource = class extends StripeResource {
   static {
     __name(this, "CreditBalanceSummaryResource");
@@ -6700,7 +6656,7 @@ var CreditBalanceSummaryResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/CreditBalanceTransactions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/CreditBalanceTransactions.js
 var CreditBalanceTransactionResource = class extends StripeResource {
   static {
     __name(this, "CreditBalanceTransactionResource");
@@ -6721,7 +6677,7 @@ var CreditBalanceTransactionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/CreditGrants.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/CreditGrants.js
 var CreditGrantResource = class extends StripeResource {
   static {
     __name(this, "CreditGrantResource");
@@ -6766,7 +6722,7 @@ var CreditGrantResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/CreditReversals.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/CreditReversals.js
 var CreditReversalResource = class extends StripeResource {
   static {
     __name(this, "CreditReversalResource");
@@ -6793,7 +6749,7 @@ var CreditReversalResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Customers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Customers.js
 var CustomerResource = class extends StripeResource {
   static {
     __name(this, "CustomerResource");
@@ -6806,7 +6762,7 @@ var CustomerResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/DebitReversals.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/DebitReversals.js
 var DebitReversalResource = class extends StripeResource {
   static {
     __name(this, "DebitReversalResource");
@@ -6833,7 +6789,7 @@ var DebitReversalResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Disputes.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Disputes.js
 var DisputeResource = class extends StripeResource {
   static {
     __name(this, "DisputeResource");
@@ -6872,7 +6828,7 @@ var DisputeResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/EarlyFraudWarnings.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/EarlyFraudWarnings.js
 var EarlyFraudWarningResource = class extends StripeResource {
   static {
     __name(this, "EarlyFraudWarningResource");
@@ -6895,7 +6851,7 @@ var EarlyFraudWarningResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/EventDestinations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/EventDestinations.js
 var EventDestinationResource = class extends StripeResource {
   static {
     __name(this, "EventDestinationResource");
@@ -6952,7 +6908,7 @@ var EventDestinationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Events.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Events.js
 var EventResource = class extends StripeResource {
   static {
     __name(this, "EventResource");
@@ -7012,7 +6968,7 @@ var EventResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Entitlements/Features.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Entitlements/Features.js
 var FeatureResource = class extends StripeResource {
   static {
     __name(this, "FeatureResource");
@@ -7045,7 +7001,7 @@ var FeatureResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/FeedbackOptions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/FeedbackOptions.js
 var FeedbackOptionResource = class extends StripeResource {
   static {
     __name(this, "FeedbackOptionResource");
@@ -7084,7 +7040,7 @@ var FeedbackOptionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/FinancialAccounts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/FinancialAccounts.js
 var FinancialAccountResource = class extends StripeResource {
   static {
     __name(this, "FinancialAccountResource");
@@ -7135,7 +7091,7 @@ var FinancialAccountResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/FinancialAccounts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/FinancialAccounts.js
 var FinancialAccountResource2 = class extends StripeResource {
   static {
     __name(this, "FinancialAccountResource");
@@ -7162,7 +7118,7 @@ var FinancialAccountResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/FinancialAddresses.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/FinancialAddresses.js
 var FinancialAddressResource = class extends StripeResource {
   static {
     __name(this, "FinancialAddressResource");
@@ -7191,7 +7147,7 @@ var FinancialAddressResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/TestHelpers/FinancialAddresses.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/TestHelpers/FinancialAddresses.js
 var FinancialAddressResource2 = class extends StripeResource {
   static {
     __name(this, "FinancialAddressResource");
@@ -7205,7 +7161,7 @@ var FinancialAddressResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Vault/GbBankAccounts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Vault/GbBankAccounts.js
 var GbBankAccountResource = class extends StripeResource {
   static {
     __name(this, "GbBankAccountResource");
@@ -7252,7 +7208,7 @@ var GbBankAccountResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Commerce/ProductCatalog/Imports.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Commerce/ProductCatalog/Imports.js
 var ImportResource = class extends StripeResource {
   static {
     __name(this, "ImportResource");
@@ -7406,7 +7362,7 @@ var ImportResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/InboundTransfers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/InboundTransfers.js
 var InboundTransferResource = class extends StripeResource {
   static {
     __name(this, "InboundTransferResource");
@@ -7431,7 +7387,7 @@ var InboundTransferResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/InboundTransfers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/InboundTransfers.js
 var InboundTransferResource2 = class extends StripeResource {
   static {
     __name(this, "InboundTransferResource");
@@ -7464,7 +7420,7 @@ var InboundTransferResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/InboundTransfers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/InboundTransfers.js
 var InboundTransferResource3 = class extends StripeResource {
   static {
     __name(this, "InboundTransferResource");
@@ -7492,7 +7448,7 @@ var InboundTransferResource3 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Apps/Installs.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Apps/Installs.js
 var InstallResource = class extends StripeResource {
   static {
     __name(this, "InstallResource");
@@ -7531,7 +7487,7 @@ var InstallResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Locations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Locations.js
 var LocationResource = class extends StripeResource {
   static {
     __name(this, "LocationResource");
@@ -7562,7 +7518,7 @@ var LocationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/Locations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/Locations.js
 var LocationResource2 = class extends StripeResource {
   static {
     __name(this, "LocationResource");
@@ -7602,7 +7558,7 @@ var LocationResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/MeterEventAdjustments.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/MeterEventAdjustments.js
 var MeterEventAdjustmentResource = class extends StripeResource {
   static {
     __name(this, "MeterEventAdjustmentResource");
@@ -7615,7 +7571,7 @@ var MeterEventAdjustmentResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/MeterEventAdjustments.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/MeterEventAdjustments.js
 var MeterEventAdjustmentResource2 = class extends StripeResource {
   static {
     __name(this, "MeterEventAdjustmentResource");
@@ -7628,7 +7584,7 @@ var MeterEventAdjustmentResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/MeterEventSession.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/MeterEventSession.js
 var MeterEventSessionResource = class extends StripeResource {
   static {
     __name(this, "MeterEventSessionResource");
@@ -7641,7 +7597,7 @@ var MeterEventSessionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/MeterEventStream.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/MeterEventStream.js
 var MeterEventStreamResource = class extends StripeResource {
   static {
     __name(this, "MeterEventStreamResource");
@@ -7657,7 +7613,7 @@ var MeterEventStreamResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/MeterEvents.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/MeterEvents.js
 var MeterEventResource = class extends StripeResource {
   static {
     __name(this, "MeterEventResource");
@@ -7670,7 +7626,7 @@ var MeterEventResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/MeterEvents.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/MeterEvents.js
 var MeterEventResource2 = class extends StripeResource {
   static {
     __name(this, "MeterEventResource");
@@ -7683,7 +7639,7 @@ var MeterEventResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/Meters.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/Meters.js
 var MeterResource = class extends StripeResource {
   static {
     __name(this, "MeterResource");
@@ -7736,7 +7692,7 @@ var MeterResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/TestHelpers/MoneyManagement.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/TestHelpers/MoneyManagement.js
 var MoneyManagementResource = class extends StripeResource {
   static {
     __name(this, "MoneyManagementResource");
@@ -7749,7 +7705,7 @@ var MoneyManagementResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/OnboardingLinks.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/OnboardingLinks.js
 var OnboardingLinkResource = class extends StripeResource {
   static {
     __name(this, "OnboardingLinkResource");
@@ -7762,7 +7718,7 @@ var OnboardingLinkResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Climate/Orders.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Climate/Orders.js
 var OrderResource = class extends StripeResource {
   static {
     __name(this, "OrderResource");
@@ -7842,7 +7798,7 @@ var OrderResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/OutboundPayments.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/OutboundPayments.js
 var OutboundPaymentResource = class extends StripeResource {
   static {
     __name(this, "OutboundPaymentResource");
@@ -7873,7 +7829,7 @@ var OutboundPaymentResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/OutboundPayments.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/OutboundPayments.js
 var OutboundPaymentResource2 = class extends StripeResource {
   static {
     __name(this, "OutboundPaymentResource");
@@ -7906,7 +7862,7 @@ var OutboundPaymentResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/OutboundPayments.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/OutboundPayments.js
 var OutboundPaymentResource3 = class extends StripeResource {
   static {
     __name(this, "OutboundPaymentResource");
@@ -7947,7 +7903,7 @@ var OutboundPaymentResource3 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/OutboundSetupIntents.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/OutboundSetupIntents.js
 var OutboundSetupIntentResource = class extends StripeResource {
   static {
     __name(this, "OutboundSetupIntentResource");
@@ -7994,7 +7950,7 @@ var OutboundSetupIntentResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/OutboundTransfers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/OutboundTransfers.js
 var OutboundTransferResource = class extends StripeResource {
   static {
     __name(this, "OutboundTransferResource");
@@ -8025,7 +7981,7 @@ var OutboundTransferResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/OutboundTransfers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/OutboundTransfers.js
 var OutboundTransferResource2 = class extends StripeResource {
   static {
     __name(this, "OutboundTransferResource");
@@ -8058,7 +8014,7 @@ var OutboundTransferResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/PaymentEvaluations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/PaymentEvaluations.js
 var PaymentEvaluationResource = class extends StripeResource {
   static {
     __name(this, "PaymentEvaluationResource");
@@ -8071,7 +8027,7 @@ var PaymentEvaluationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutIntents.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutIntents.js
 var PayoutIntentResource = class extends StripeResource {
   static {
     __name(this, "PayoutIntentResource");
@@ -8136,7 +8092,7 @@ var PayoutIntentResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutMethods.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutMethods.js
 var PayoutMethodResource = class extends StripeResource {
   static {
     __name(this, "PayoutMethodResource");
@@ -8178,7 +8134,7 @@ var PayoutMethodResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutMethodsBankAccountSpec.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutMethodsBankAccountSpec.js
 var PayoutMethodsBankAccountSpecResource = class extends StripeResource {
   static {
     __name(this, "PayoutMethodsBankAccountSpecResource");
@@ -8193,7 +8149,7 @@ var PayoutMethodsBankAccountSpecResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/PersonalizationDesigns.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/PersonalizationDesigns.js
 var PersonalizationDesignResource = class extends StripeResource {
   static {
     __name(this, "PersonalizationDesignResource");
@@ -8226,7 +8182,7 @@ var PersonalizationDesignResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/PersonalizationDesigns.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/PersonalizationDesigns.js
 var PersonalizationDesignResource2 = class extends StripeResource {
   static {
     __name(this, "PersonalizationDesignResource");
@@ -8251,7 +8207,7 @@ var PersonalizationDesignResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/PhysicalBundles.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/PhysicalBundles.js
 var PhysicalBundleResource = class extends StripeResource {
   static {
     __name(this, "PhysicalBundleResource");
@@ -8272,7 +8228,7 @@ var PhysicalBundleResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Climate/Products.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Climate/Products.js
 var ProductResource = class extends StripeResource {
   static {
     __name(this, "ProductResource");
@@ -8310,7 +8266,7 @@ var ProductResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/Readers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/Readers.js
 var ReaderResource = class extends StripeResource {
   static {
     __name(this, "ReaderResource");
@@ -8397,7 +8353,7 @@ var ReaderResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Terminal/Readers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Terminal/Readers.js
 var ReaderResource2 = class extends StripeResource {
   static {
     __name(this, "ReaderResource");
@@ -8422,7 +8378,7 @@ var ReaderResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/ReceivedCredits.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/ReceivedCredits.js
 var ReceivedCreditResource = class extends StripeResource {
   static {
     __name(this, "ReceivedCreditResource");
@@ -8435,7 +8391,7 @@ var ReceivedCreditResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/ReceivedCredits.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/ReceivedCredits.js
 var ReceivedCreditResource2 = class extends StripeResource {
   static {
     __name(this, "ReceivedCreditResource");
@@ -8456,7 +8412,7 @@ var ReceivedCreditResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/ReceivedCredits.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/ReceivedCredits.js
 var ReceivedCreditResource3 = class extends StripeResource {
   static {
     __name(this, "ReceivedCreditResource");
@@ -8477,7 +8433,7 @@ var ReceivedCreditResource3 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/ReceivedDebits.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/ReceivedDebits.js
 var ReceivedDebitResource = class extends StripeResource {
   static {
     __name(this, "ReceivedDebitResource");
@@ -8490,7 +8446,7 @@ var ReceivedDebitResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/ReceivedDebits.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/ReceivedDebits.js
 var ReceivedDebitResource2 = class extends StripeResource {
   static {
     __name(this, "ReceivedDebitResource");
@@ -8511,7 +8467,7 @@ var ReceivedDebitResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/RecipientVerifications.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/RecipientVerifications.js
 var RecipientVerificationResource = class extends StripeResource {
   static {
     __name(this, "RecipientVerificationResource");
@@ -8536,7 +8492,7 @@ var RecipientVerificationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Refunds.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Refunds.js
 var RefundResource = class extends StripeResource {
   static {
     __name(this, "RefundResource");
@@ -8549,7 +8505,7 @@ var RefundResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Registrations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Registrations.js
 var RegistrationResource = class extends StripeResource {
   static {
     __name(this, "RegistrationResource");
@@ -8584,7 +8540,7 @@ var RegistrationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Reporting/ReportRuns.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Reporting/ReportRuns.js
 var ReportRunResource = class extends StripeResource {
   static {
     __name(this, "ReportRunResource");
@@ -8611,7 +8567,7 @@ var ReportRunResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Reporting/ReportTypes.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Reporting/ReportTypes.js
 var ReportTypeResource = class extends StripeResource {
   static {
     __name(this, "ReportTypeResource");
@@ -8632,7 +8588,7 @@ var ReportTypeResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Forwarding/Requests.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Forwarding/Requests.js
 var RequestResource = class extends StripeResource {
   static {
     __name(this, "RequestResource");
@@ -8659,7 +8615,7 @@ var RequestResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Sigma/ScheduledQueryRuns.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Sigma/ScheduledQueryRuns.js
 var ScheduledQueryRunResource = class extends StripeResource {
   static {
     __name(this, "ScheduledQueryRunResource");
@@ -8680,7 +8636,7 @@ var ScheduledQueryRunResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Apps/Secrets.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Apps/Secrets.js
 var SecretResource = class extends StripeResource {
   static {
     __name(this, "SecretResource");
@@ -8713,7 +8669,7 @@ var SecretResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BillingPortal/Sessions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BillingPortal/Sessions.js
 var SessionResource = class extends StripeResource {
   static {
     __name(this, "SessionResource");
@@ -8726,7 +8682,7 @@ var SessionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Checkout/Sessions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Checkout/Sessions.js
 var SessionResource2 = class extends StripeResource {
   static {
     __name(this, "SessionResource");
@@ -9299,7 +9255,7 @@ var SessionResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FinancialConnections/Sessions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FinancialConnections/Sessions.js
 var SessionResource3 = class extends StripeResource {
   static {
     __name(this, "SessionResource");
@@ -9318,7 +9274,7 @@ var SessionResource3 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Settings.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Settings.js
 var SettingResource = class extends StripeResource {
   static {
     __name(this, "SettingResource");
@@ -9337,7 +9293,7 @@ var SettingResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Climate/Suppliers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Climate/Suppliers.js
 var SupplierResource = class extends StripeResource {
   static {
     __name(this, "SupplierResource");
@@ -9358,7 +9314,7 @@ var SupplierResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/TestClocks.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/TestClocks.js
 var TestClockResource = class extends StripeResource {
   static {
     __name(this, "TestClockResource");
@@ -9397,7 +9353,7 @@ var TestClockResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Tokens.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Tokens.js
 var TokenResource = class extends StripeResource {
   static {
     __name(this, "TokenResource");
@@ -9424,7 +9380,7 @@ var TokenResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/TransactionEntries.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/TransactionEntries.js
 var TransactionEntryResource = class extends StripeResource {
   static {
     __name(this, "TransactionEntryResource");
@@ -9824,7 +9780,7 @@ var TransactionEntryResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/TransactionEntries.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/TransactionEntries.js
 var TransactionEntryResource2 = class extends StripeResource {
   static {
     __name(this, "TransactionEntryResource");
@@ -9845,7 +9801,7 @@ var TransactionEntryResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FinancialConnections/Transactions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FinancialConnections/Transactions.js
 var TransactionResource = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -9866,7 +9822,7 @@ var TransactionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Transactions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/Transactions.js
 var TransactionResource2 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -10149,7 +10105,7 @@ var TransactionResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Transactions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/Transactions.js
 var TransactionResource3 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -10182,7 +10138,7 @@ var TransactionResource3 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/Transactions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/Transactions.js
 var TransactionResource4 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -10562,7 +10518,7 @@ var TransactionResource4 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/Transactions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/Transactions.js
 var TransactionResource5 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -11014,7 +10970,7 @@ var TransactionResource5 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/Transactions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/Transactions.js
 var TransactionResource6 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -11047,7 +11003,7 @@ var TransactionResource6 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ProductCatalog/TrialOffers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ProductCatalog/TrialOffers.js
 var TrialOfferResource = class extends StripeResource {
   static {
     __name(this, "TrialOfferResource");
@@ -11080,7 +11036,7 @@ var TrialOfferResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Vault/UsBankAccounts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Vault/UsBankAccounts.js
 var UsBankAccountResource = class extends StripeResource {
   static {
     __name(this, "UsBankAccountResource");
@@ -11156,7 +11112,7 @@ var UsBankAccountResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/ValueListItems.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/ValueListItems.js
 var ValueListItemResource = class extends StripeResource {
   static {
     __name(this, "ValueListItemResource");
@@ -11189,7 +11145,7 @@ var ValueListItemResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/ValueLists.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/ValueLists.js
 var ValueListResource = class extends StripeResource {
   static {
     __name(this, "ValueListResource");
@@ -11228,7 +11184,7 @@ var ValueListResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Identity/VerificationReports.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Identity/VerificationReports.js
 var VerificationReportResource = class extends StripeResource {
   static {
     __name(this, "VerificationReportResource");
@@ -11249,7 +11205,7 @@ var VerificationReportResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Identity/VerificationSessions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Identity/VerificationSessions.js
 var VerificationSessionResource = class extends StripeResource {
   static {
     __name(this, "VerificationSessionResource");
@@ -11326,7 +11282,7 @@ var VerificationSessionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Accounts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Accounts.js
 var AccountResource3 = class extends StripeResource {
   static {
     __name(this, "AccountResource");
@@ -11515,7 +11471,7 @@ var AccountResource3 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/AccountLinks.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/AccountLinks.js
 var AccountLinkResource2 = class extends StripeResource {
   static {
     __name(this, "AccountLinkResource");
@@ -11528,7 +11484,7 @@ var AccountLinkResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/AccountSessions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/AccountSessions.js
 var AccountSessionResource = class extends StripeResource {
   static {
     __name(this, "AccountSessionResource");
@@ -11541,7 +11497,7 @@ var AccountSessionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ApplePayDomains.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ApplePayDomains.js
 var ApplePayDomainResource = class extends StripeResource {
   static {
     __name(this, "ApplePayDomainResource");
@@ -11574,7 +11530,7 @@ var ApplePayDomainResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ApplicationFees.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ApplicationFees.js
 var ApplicationFeeResource = class extends StripeResource {
   static {
     __name(this, "ApplicationFeeResource");
@@ -11631,7 +11587,7 @@ var ApplicationFeeResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Balance.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Balance.js
 var BalanceResource = class extends StripeResource {
   static {
     __name(this, "BalanceResource");
@@ -11645,7 +11601,7 @@ var BalanceResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BalanceSettings.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BalanceSettings.js
 var BalanceSettingResource = class extends StripeResource {
   static {
     __name(this, "BalanceSettingResource");
@@ -11666,7 +11622,7 @@ var BalanceSettingResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BalanceTransactions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BalanceTransactions.js
 var BalanceTransactionResource = class extends StripeResource {
   static {
     __name(this, "BalanceTransactionResource");
@@ -11691,7 +11647,7 @@ var BalanceTransactionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Charges.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Charges.js
 var ChargeResource = class extends StripeResource {
   static {
     __name(this, "ChargeResource");
@@ -11741,7 +11697,7 @@ var ChargeResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ConfirmationTokens.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ConfirmationTokens.js
 var ConfirmationTokenResource2 = class extends StripeResource {
   static {
     __name(this, "ConfirmationTokenResource");
@@ -11754,7 +11710,7 @@ var ConfirmationTokenResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/CountrySpecs.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/CountrySpecs.js
 var CountrySpecResource = class extends StripeResource {
   static {
     __name(this, "CountrySpecResource");
@@ -11775,7 +11731,7 @@ var CountrySpecResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Coupons.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Coupons.js
 var CouponResource = class extends StripeResource {
   static {
     __name(this, "CouponResource");
@@ -11816,7 +11772,7 @@ var CouponResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/CreditNotes.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/CreditNotes.js
 var CreditNoteResource = class extends StripeResource {
   static {
     __name(this, "CreditNoteResource");
@@ -12106,7 +12062,7 @@ var CreditNoteResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Customers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Customers.js
 var CustomerResource2 = class extends StripeResource {
   static {
     __name(this, "CustomerResource");
@@ -12772,7 +12728,7 @@ var CustomerResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/CustomerSessions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/CustomerSessions.js
 var CustomerSessionResource = class extends StripeResource {
   static {
     __name(this, "CustomerSessionResource");
@@ -12785,7 +12741,7 @@ var CustomerSessionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Disputes.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Disputes.js
 var DisputeResource2 = class extends StripeResource {
   static {
     __name(this, "DisputeResource");
@@ -12822,7 +12778,7 @@ var DisputeResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/EphemeralKeys.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/EphemeralKeys.js
 var EphemeralKeyResource = class extends StripeResource {
   static {
     __name(this, "EphemeralKeyResource");
@@ -12844,7 +12800,7 @@ var EphemeralKeyResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Events.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Events.js
 var EventResource2 = class extends StripeResource {
   static {
     __name(this, "EventResource");
@@ -12865,7 +12821,7 @@ var EventResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ExchangeRates.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ExchangeRates.js
 var ExchangeRateResource = class extends StripeResource {
   static {
     __name(this, "ExchangeRateResource");
@@ -12892,7 +12848,7 @@ var ExchangeRateResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/multipart.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/multipart.js
 var multipartDataGenerator = /* @__PURE__ */ __name((data, headers, segmentBoundary) => {
   headers["Content-Type"] = `multipart/form-data; boundary=${segmentBoundary}`;
   const textEncoder = new TextEncoder();
@@ -12955,7 +12911,7 @@ function multipartRequestDataProcessor(method, data, headers, callback) {
 }
 __name(multipartRequestDataProcessor, "multipartRequestDataProcessor");
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Files.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Files.js
 var FileResource = class extends StripeResource {
   static {
     __name(this, "FileResource");
@@ -12993,7 +12949,7 @@ var FileResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FileLinks.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FileLinks.js
 var FileLinkResource = class extends StripeResource {
   static {
     __name(this, "FileLinkResource");
@@ -13026,7 +12982,7 @@ var FileLinkResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Invoices.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Invoices.js
 var InvoiceResource = class extends StripeResource {
   static {
     __name(this, "InvoiceResource");
@@ -13893,7 +13849,7 @@ var InvoiceResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/InvoiceItems.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/InvoiceItems.js
 var InvoiceItemResource = class extends StripeResource {
   static {
     __name(this, "InvoiceItemResource");
@@ -14037,7 +13993,7 @@ var InvoiceItemResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/InvoicePayments.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/InvoicePayments.js
 var InvoicePaymentResource = class extends StripeResource {
   static {
     __name(this, "InvoicePaymentResource");
@@ -14058,7 +14014,7 @@ var InvoicePaymentResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/InvoiceRenderingTemplates.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/InvoiceRenderingTemplates.js
 var InvoiceRenderingTemplateResource = class extends StripeResource {
   static {
     __name(this, "InvoiceRenderingTemplateResource");
@@ -14091,7 +14047,7 @@ var InvoiceRenderingTemplateResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Mandates.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Mandates.js
 var MandateResource = class extends StripeResource {
   static {
     __name(this, "MandateResource");
@@ -14104,7 +14060,7 @@ var MandateResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/OAuth.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/OAuth.js
 var OAuthResource = class extends StripeResource {
   static {
     __name(this, "OAuthResource");
@@ -14147,7 +14103,7 @@ var OAuthResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentAttemptRecords.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentAttemptRecords.js
 var PaymentAttemptRecordResource = class extends StripeResource {
   static {
     __name(this, "PaymentAttemptRecordResource");
@@ -14168,7 +14124,7 @@ var PaymentAttemptRecordResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentIntents.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentIntents.js
 var PaymentIntentResource = class extends StripeResource {
   static {
     __name(this, "PaymentIntentResource");
@@ -14337,7 +14293,7 @@ var PaymentIntentResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentLinks.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentLinks.js
 var PaymentLinkResource = class extends StripeResource {
   static {
     __name(this, "PaymentLinkResource");
@@ -14771,7 +14727,7 @@ var PaymentLinkResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentMethods.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentMethods.js
 var PaymentMethodResource = class extends StripeResource {
   static {
     __name(this, "PaymentMethodResource");
@@ -14830,7 +14786,7 @@ var PaymentMethodResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentMethodConfigurations.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentMethodConfigurations.js
 var PaymentMethodConfigurationResource = class extends StripeResource {
   static {
     __name(this, "PaymentMethodConfigurationResource");
@@ -14863,7 +14819,7 @@ var PaymentMethodConfigurationResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentMethodDomains.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentMethodDomains.js
 var PaymentMethodDomainResource = class extends StripeResource {
   static {
     __name(this, "PaymentMethodDomainResource");
@@ -14907,7 +14863,7 @@ var PaymentMethodDomainResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentRecords.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PaymentRecords.js
 var PaymentRecordResource = class extends StripeResource {
   static {
     __name(this, "PaymentRecordResource");
@@ -14977,7 +14933,7 @@ var PaymentRecordResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Payouts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Payouts.js
 var PayoutResource = class extends StripeResource {
   static {
     __name(this, "PayoutResource");
@@ -15028,7 +14984,7 @@ var PayoutResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Plans.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Plans.js
 var PlanResource = class extends StripeResource {
   static {
     __name(this, "PlanResource");
@@ -15185,7 +15141,7 @@ var PlanResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Prices.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Prices.js
 var PriceResource = class extends StripeResource {
   static {
     __name(this, "PriceResource");
@@ -15548,7 +15504,7 @@ var PriceResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Products.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Products.js
 var ProductResource2 = class extends StripeResource {
   static {
     __name(this, "ProductResource");
@@ -15655,7 +15611,7 @@ var ProductResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PromotionCodes.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/PromotionCodes.js
 var PromotionCodeResource = class extends StripeResource {
   static {
     __name(this, "PromotionCodeResource");
@@ -15688,7 +15644,7 @@ var PromotionCodeResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Quotes.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Quotes.js
 var QuoteResource = class extends StripeResource {
   static {
     __name(this, "QuoteResource");
@@ -16562,7 +16518,7 @@ var QuoteResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Refunds.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Refunds.js
 var RefundResource2 = class extends StripeResource {
   static {
     __name(this, "RefundResource");
@@ -16615,7 +16571,7 @@ var RefundResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Reviews.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Reviews.js
 var ReviewResource = class extends StripeResource {
   static {
     __name(this, "ReviewResource");
@@ -16642,7 +16598,7 @@ var ReviewResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/SetupAttempts.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/SetupAttempts.js
 var SetupAttemptResource = class extends StripeResource {
   static {
     __name(this, "SetupAttemptResource");
@@ -16657,7 +16613,7 @@ var SetupAttemptResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/SetupIntents.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/SetupIntents.js
 var SetupIntentResource = class extends StripeResource {
   static {
     __name(this, "SetupIntentResource");
@@ -16730,7 +16686,7 @@ var SetupIntentResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ShippingRates.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ShippingRates.js
 var ShippingRateResource = class extends StripeResource {
   static {
     __name(this, "ShippingRateResource");
@@ -16763,7 +16719,7 @@ var ShippingRateResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Sources.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Sources.js
 var SourceResource = class extends StripeResource {
   static {
     __name(this, "SourceResource");
@@ -16804,7 +16760,7 @@ var SourceResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Subscriptions.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Subscriptions.js
 var SubscriptionResource = class extends StripeResource {
   static {
     __name(this, "SubscriptionResource");
@@ -17853,7 +17809,7 @@ var SubscriptionResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/SubscriptionItems.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/SubscriptionItems.js
 var SubscriptionItemResource = class extends StripeResource {
   static {
     __name(this, "SubscriptionItemResource");
@@ -18253,7 +18209,7 @@ var SubscriptionItemResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/SubscriptionSchedules.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/SubscriptionSchedules.js
 var SubscriptionScheduleResource = class extends StripeResource {
   static {
     __name(this, "SubscriptionScheduleResource");
@@ -18382,7 +18338,7 @@ var SubscriptionScheduleResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TaxCodes.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TaxCodes.js
 var TaxCodeResource = class extends StripeResource {
   static {
     __name(this, "TaxCodeResource");
@@ -18403,7 +18359,7 @@ var TaxCodeResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TaxIds.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TaxIds.js
 var TaxIdResource = class extends StripeResource {
   static {
     __name(this, "TaxIdResource");
@@ -18436,7 +18392,7 @@ var TaxIdResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TaxRates.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TaxRates.js
 var TaxRateResource = class extends StripeResource {
   static {
     __name(this, "TaxRateResource");
@@ -18469,7 +18425,7 @@ var TaxRateResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tokens.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tokens.js
 var TokenResource2 = class extends StripeResource {
   static {
     __name(this, "TokenResource");
@@ -18489,7 +18445,7 @@ var TokenResource2 = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Topups.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Topups.js
 var TopupResource = class extends StripeResource {
   static {
     __name(this, "TopupResource");
@@ -18528,7 +18484,7 @@ var TopupResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Transfers.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Transfers.js
 var TransferResource = class extends StripeResource {
   static {
     __name(this, "TransferResource");
@@ -18595,7 +18551,7 @@ var TransferResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/WebhookEndpoints.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/WebhookEndpoints.js
 var WebhookEndpointResource = class extends StripeResource {
   static {
     __name(this, "WebhookEndpointResource");
@@ -18634,7 +18590,7 @@ var WebhookEndpointResource = class extends StripeResource {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources.js
 var Apps = resourceNamespace("apps", {
   Installs: InstallResource,
   Secrets: SecretResource
@@ -18802,7 +18758,7 @@ var V2 = resourceNamespace("v2", {
   })
 });
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/StripeEventNotificationHandler.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/StripeEventNotificationHandler.js
 var KNOWN_EVENT_TYPES = /* @__PURE__ */ new Set([
   // event-types: The beginning of the section generated from our OpenAPI spec
   "v1.account.application.authorized",
@@ -19230,7 +19186,7 @@ var StripeEventNotificationHandlerWithoutVerification = class extends BaseEventN
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Apps/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Apps/index.js
 var Apps2 = class {
   static {
     __name(this, "Apps");
@@ -19242,7 +19198,7 @@ var Apps2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Billing/index.js
 var Billing2 = class {
   static {
     __name(this, "Billing");
@@ -19260,7 +19216,7 @@ var Billing2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BillingPortal/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/BillingPortal/index.js
 var BillingPortal2 = class {
   static {
     __name(this, "BillingPortal");
@@ -19272,7 +19228,7 @@ var BillingPortal2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Checkout/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Checkout/index.js
 var Checkout2 = class {
   static {
     __name(this, "Checkout");
@@ -19283,7 +19239,7 @@ var Checkout2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Climate/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Climate/index.js
 var Climate2 = class {
   static {
     __name(this, "Climate");
@@ -19296,7 +19252,7 @@ var Climate2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Entitlements/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Entitlements/index.js
 var Entitlements2 = class {
   static {
     __name(this, "Entitlements");
@@ -19308,7 +19264,7 @@ var Entitlements2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FinancialConnections/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/FinancialConnections/index.js
 var FinancialConnections2 = class {
   static {
     __name(this, "FinancialConnections");
@@ -19321,7 +19277,7 @@ var FinancialConnections2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Forwarding/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Forwarding/index.js
 var Forwarding2 = class {
   static {
     __name(this, "Forwarding");
@@ -19332,7 +19288,7 @@ var Forwarding2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Identity/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Identity/index.js
 var Identity2 = class {
   static {
     __name(this, "Identity");
@@ -19344,7 +19300,7 @@ var Identity2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Issuing/index.js
 var Issuing2 = class {
   static {
     __name(this, "Issuing");
@@ -19362,7 +19318,7 @@ var Issuing2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ProductCatalog/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ProductCatalog/index.js
 var ProductCatalog2 = class {
   static {
     __name(this, "ProductCatalog");
@@ -19373,7 +19329,7 @@ var ProductCatalog2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Radar/index.js
 var Radar2 = class {
   static {
     __name(this, "Radar");
@@ -19387,7 +19343,7 @@ var Radar2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Reporting/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Reporting/index.js
 var Reporting2 = class {
   static {
     __name(this, "Reporting");
@@ -19399,7 +19355,7 @@ var Reporting2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Sigma/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Sigma/index.js
 var Sigma2 = class {
   static {
     __name(this, "Sigma");
@@ -19410,7 +19366,7 @@ var Sigma2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Tax/index.js
 var Tax2 = class {
   static {
     __name(this, "Tax");
@@ -19426,7 +19382,7 @@ var Tax2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Terminal/index.js
 var Terminal2 = class {
   static {
     __name(this, "Terminal");
@@ -19441,7 +19397,7 @@ var Terminal2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Issuing/index.js
 var Issuing3 = class {
   static {
     __name(this, "Issuing");
@@ -19455,7 +19411,7 @@ var Issuing3 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Terminal/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Terminal/index.js
 var Terminal3 = class {
   static {
     __name(this, "Terminal");
@@ -19466,7 +19422,7 @@ var Terminal3 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/Treasury/index.js
 var Treasury2 = class {
   static {
     __name(this, "Treasury");
@@ -19481,7 +19437,7 @@ var Treasury2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/TestHelpers/index.js
 var TestHelpers2 = class {
   static {
     __name(this, "TestHelpers");
@@ -19498,7 +19454,7 @@ var TestHelpers2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ThreeDSecure/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/ThreeDSecure/index.js
 var ThreeDSecure2 = class {
   static {
     __name(this, "ThreeDSecure");
@@ -19509,7 +19465,7 @@ var ThreeDSecure2 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/Treasury/index.js
 var Treasury3 = class {
   static {
     __name(this, "Treasury");
@@ -19529,7 +19485,7 @@ var Treasury3 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Billing/index.js
 var Billing3 = class {
   static {
     __name(this, "Billing");
@@ -19543,7 +19499,7 @@ var Billing3 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Commerce/ProductCatalog/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Commerce/ProductCatalog/index.js
 var ProductCatalog3 = class {
   static {
     __name(this, "ProductCatalog");
@@ -19554,7 +19510,7 @@ var ProductCatalog3 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Commerce/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Commerce/index.js
 var Commerce = class {
   static {
     __name(this, "Commerce");
@@ -19565,7 +19521,7 @@ var Commerce = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Vault/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/Vault/index.js
 var Vault = class {
   static {
     __name(this, "Vault");
@@ -19577,7 +19533,7 @@ var Vault = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/Core/index.js
 var Core = class {
   static {
     __name(this, "Core");
@@ -19594,7 +19550,7 @@ var Core = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/TestHelpers/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/TestHelpers/index.js
 var TestHelpers3 = class {
   static {
     __name(this, "TestHelpers");
@@ -19605,7 +19561,7 @@ var TestHelpers3 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/MoneyManagement/index.js
 var MoneyManagement = class {
   static {
     __name(this, "MoneyManagement");
@@ -19629,7 +19585,7 @@ var MoneyManagement = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/TestHelpers/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/TestHelpers/index.js
 var TestHelpers4 = class {
   static {
     __name(this, "TestHelpers");
@@ -19640,7 +19596,7 @@ var TestHelpers4 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/index.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/resources/V2/index.js
 var V22 = class {
   static {
     __name(this, "V2");
@@ -19655,7 +19611,7 @@ var V22 = class {
   }
 };
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/stripe.core.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/stripe.core.js
 var DEFAULT_HOST = "api.stripe.com";
 var DEFAULT_PORT = "443";
 var DEFAULT_BASE_PATH = "/v1/";
@@ -20203,7 +20159,7 @@ Stripe.errors = Error_exports;
 Stripe.Decimal = Decimal;
 Stripe._requestSenderFactory = defaultRequestSenderFactory;
 
-// ../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/stripe.esm.worker.js
+// ../../node_modules/.pnpm/stripe@23.2.0/node_modules/stripe/esm/stripe.esm.worker.js
 Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
@@ -20463,7 +20419,7 @@ async function initialize(DB) {
 }
 __name(initialize, "initialize");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/buffer_utils.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/buffer_utils.js
 var encoder = new TextEncoder();
 var decoder = new TextDecoder();
 var strictDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -20518,7 +20474,7 @@ function decodeBase64(encoded, url = false) {
 }
 __name(decodeBase64, "decodeBase64");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/util/errors.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/util/errors.js
 var JOSEError = class extends Error {
   static {
     __name(this, "JOSEError");
@@ -20551,7 +20507,7 @@ var JWTInvalid = class extends JOSEError {
   code = "ERR_JWT_INVALID";
 };
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/util/base64url.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/util/base64url.js
 var invalid = "The input to be decoded is not correctly encoded.";
 function decode(input) {
   try {
@@ -20566,7 +20522,7 @@ function encode2(input) {
 }
 __name(encode2, "encode");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/validate.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/validate.js
 function isObject2(input) {
   if (typeof input != "object" || input === null || Object.prototype.toString.call(input) !== "[object Object]")
     return false;
@@ -20640,7 +20596,7 @@ function serializeJoseHeader(Err, header) {
 }
 __name(serializeJoseHeader, "serializeJoseHeader");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/key.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/key.js
 var tag = /* @__PURE__ */ __name((key) => key[Symbol.toStringTag], "tag");
 var jwkMatchesOp = /* @__PURE__ */ __name((entry, key, usage) => {
   const { alg } = entry;
@@ -20716,18 +20672,18 @@ var isCryptoKey = /* @__PURE__ */ __name((key) => {
 }, "isCryptoKey");
 var isKeyObject = /* @__PURE__ */ __name((key) => key?.[Symbol.toStringTag] === "KeyObject", "isKeyObject");
 var isKeyLike = /* @__PURE__ */ __name((key) => isCryptoKey(key) || isKeyObject(key), "isKeyLike");
-function message(msg, actual, ...types2) {
-  if (types2.length > 2) {
-    const last = types2.pop();
-    msg += `one of type ${types2.join(", ")}, or ${last}.`;
-  } else types2.length === 2 ? msg += `one of type ${types2[0]} or ${types2[1]}.` : msg += `of type ${types2[0]}.`;
+function message(msg, actual, ...types) {
+  if (types.length > 2) {
+    const last = types.pop();
+    msg += `one of type ${types.join(", ")}, or ${last}.`;
+  } else types.length === 2 ? msg += `one of type ${types[0]} or ${types[1]}.` : msg += `of type ${types[0]}.`;
   return actual == null ? msg += ` Received ${actual}` : typeof actual == "function" && actual.name ? msg += ` Received function ${actual.name}` : typeof actual == "object" && actual != null && actual.constructor?.name && (msg += ` Received an instance of ${actual.constructor.name}`), msg;
 }
 __name(message, "message");
-var invalidKeyInput = /* @__PURE__ */ __name((actual, ...types2) => message("Key must be ", actual, ...types2), "invalidKeyInput");
+var invalidKeyInput = /* @__PURE__ */ __name((actual, ...types) => message("Key must be ", actual, ...types), "invalidKeyInput");
 function invalidKeyType(alg, actual, secret) {
-  const types2 = ["CryptoKey", "KeyObject", "JSON Web Key"];
-  return secret && types2.push("Uint8Array"), new TypeError(message(`Key for the ${alg} algorithm must be `, actual, ...types2));
+  const types = ["CryptoKey", "KeyObject", "JSON Web Key"];
+  return secret && types.push("Uint8Array"), new TypeError(message(`Key for the ${alg} algorithm must be `, actual, ...types));
 }
 __name(invalidKeyType, "invalidKeyType");
 var unusable = /* @__PURE__ */ __name((name, prop = "algorithm.name") => new TypeError(`CryptoKey does not support this operation, its ${prop} must be ${name}`), "unusable");
@@ -20790,7 +20746,7 @@ async function rawKey(key, expected, usage, extractable = false) {
 }
 __name(rawKey, "rawKey");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/key_descriptor.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/key_descriptor.js
 function table(entries) {
   const out = { __proto__: null };
   for (const alg in entries)
@@ -20799,7 +20755,7 @@ function table(entries) {
 }
 __name(table, "table");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/jwe_algorithms.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/jwe_algorithms.js
 var wrap = [
   ["encrypt", "wrapKey"],
   ["decrypt", "unwrapKey"]
@@ -20905,7 +20861,7 @@ var ENC = table({
   "A256CBC-HS512": contentEncryption(512, true)
 });
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/jws_algorithms.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/jws_algorithms.js
 var sig = [["verify"], ["sign"]];
 function hmac(bits) {
   const subtle = { name: "HMAC", hash: `SHA-${bits}` };
@@ -20981,7 +20937,7 @@ function jwsAlgorithm(alg) {
 }
 __name(jwsAlgorithm, "jwsAlgorithm");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/jwt_claims_set.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/jwt_claims_set.js
 var epoch = /* @__PURE__ */ __name((date) => Math.floor(date.getTime() / 1e3), "epoch");
 var multipliers = {
   s: 1,
@@ -21072,7 +21028,7 @@ var JWTClaimsBuilder = class {
   }
 };
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/jws_sign.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/jws_sign.js
 async function createSignature(input, key, rejectUnencoded) {
   let [payload, protectedHeader, unprotectedHeader, crit] = input, encodedProtectedHeader = "";
   if (protectedHeader !== void 0) {
@@ -21112,7 +21068,7 @@ async function createCompactSignature(payload, protectedHeader, crit, key, rejec
 }
 __name(createCompactSignature, "createCompactSignature");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/jwt/sign.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/jwt/sign.js
 var SignJWT_base = JWTClaimsBuilder;
 var SignJWT = class extends SignJWT_base {
   static {
@@ -21129,7 +21085,7 @@ var SignJWT = class extends SignJWT_base {
   }
 };
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/key_algorithm.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/lib/key_algorithm.js
 var algArgument = '"alg" (Algorithm)';
 function unsupportedAlg(source = 'JWK "alg" (Algorithm) Parameter') {
   throw new JOSENotSupported(`Invalid or unsupported ${source} value`);
@@ -21140,7 +21096,7 @@ function keyAlgorithm(alg, source) {
 }
 __name(keyAlgorithm, "keyAlgorithm");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/key/export.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/key/export.js
 async function exportJWK(key) {
   if (isKeyObject(key))
     if (key.type === "secret")
@@ -21164,7 +21120,7 @@ async function exportJWK(key) {
 }
 __name(exportJWK, "exportJWK");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/key/import.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/key/import.js
 async function importJWK(jwk, alg, options) {
   if (!isObject2(jwk))
     throw new TypeError("JWK must be an object");
@@ -21193,7 +21149,7 @@ async function importJWK(jwk, alg, options) {
 }
 __name(importJWK, "importJWK");
 
-// ../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/key/generate_key_pair.js
+// ../../node_modules/.pnpm/jose@6.2.18/node_modules/jose/dist/webapi/key/generate_key_pair.js
 function getModulusLengthOption(options) {
   const modulusLength = options?.modulusLength ?? 2048;
   if (typeof modulusLength != "number" || !Number.isInteger(modulusLength) || modulusLength < 2048)
@@ -21606,69 +21562,67 @@ __name(listAll, "listAll");
 async function processMonthlyEvent(env, stripe, event) {
   assert(event.livemode === (env.PAYMENTS_MODE === "live") && (!event.account || event.account === env.STRIPE_ACCOUNT_ID), 400, "event_account_or_mode_rejected");
   if (!events.has(event.type)) return { ignored: true };
-  if (await webhookStage("duplicate_receipt", () => env.DB.prepare("SELECT id FROM v5_webhook_events WHERE id=?").bind(event.id).first())) return { duplicate: true };
-  assert((await webhookStage("stripe_account", () => stripe.accounts.retrieve())).id === env.STRIPE_ACCOUNT_ID, 503, "stripe_account_mismatch");
+  if (await env.DB.prepare("SELECT id FROM v5_webhook_events WHERE id=?").bind(event.id).first()) return { duplicate: true };
+  assert((await stripe.accounts.retrieve()).id === env.STRIPE_ACCOUNT_ID, 503, "stripe_account_mismatch");
   const object = event.data.object;
   let paymentIntent = id(object.payment_intent);
-  if (!paymentIntent && object.charge) paymentIntent = id((await webhookStage("event_lookup", () => stripe.charges.retrieve(id(object.charge)))).payment_intent);
-  let mapped = paymentIntent ? await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT attempt_id,invoice_id FROM v5_invoice_payments WHERE payment_intent=? AND mode=?").bind(paymentIntent, env.PAYMENTS_MODE).first()) : null;
+  if (!paymentIntent && object.charge) paymentIntent = id((await stripe.charges.retrieve(id(object.charge))).payment_intent);
+  let mapped = paymentIntent ? await env.DB.prepare("SELECT attempt_id,invoice_id FROM v5_invoice_payments WHERE payment_intent=? AND mode=?").bind(paymentIntent, env.PAYMENTS_MODE).first() : null;
   let subscriptionId = event.type.startsWith("customer.subscription.") ? object.id : id(object.subscription) || id(object.parent?.subscription_details?.subscription);
   let invoiceId = mapped?.invoice_id || (object.object === "invoice" ? object.id : id(object.invoice));
-  if (!invoiceId && object.charge) invoiceId = id((await webhookStage("event_lookup", () => stripe.charges.retrieve(id(object.charge)))).invoice);
+  if (!invoiceId && object.charge) invoiceId = id((await stripe.charges.retrieve(id(object.charge))).invoice);
   if (!invoiceId && object.payment_intent) {
-    const charges = await webhookStage("event_lookup", () => stripe.charges.list({ payment_intent: id(object.payment_intent), limit: 2 }));
+    const charges = await stripe.charges.list({ payment_intent: id(object.payment_intent), limit: 2 });
     assert(!charges.has_more, 503, "ambiguous_charge");
     invoiceId = id(charges.data[0]?.invoice);
   }
   if (!subscriptionId && invoiceId) {
-    const invoice = await webhookStage("event_lookup", () => stripe.invoices.retrieve(invoiceId));
+    const invoice = await stripe.invoices.retrieve(invoiceId);
     subscriptionId = id(invoice.parent?.subscription_details?.subscription) || id(invoice.subscription);
   }
-  let attempt = event.type.startsWith("checkout.session.") ? await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(object.metadata?.attempt_id || "").first()) : null;
-  if (!attempt && mapped) attempt = await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(mapped.attempt_id).first());
-  if (!attempt && subscriptionId) attempt = await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE subscription_id=?").bind(subscriptionId).first());
+  let attempt = event.type.startsWith("checkout.session.") ? await env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(object.metadata?.attempt_id || "").first() : null;
+  if (!attempt && mapped) attempt = await env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(mapped.attempt_id).first();
+  if (!attempt && subscriptionId) attempt = await env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE subscription_id=?").bind(subscriptionId).first();
   if (!attempt && subscriptionId) {
-    const sub = await webhookStage("subscription", () => stripe.subscriptions.retrieve(subscriptionId));
-    attempt = await webhookStage("attempt_lookup", () => env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(sub.metadata?.attempt_id || "").first());
+    const sub = await stripe.subscriptions.retrieve(subscriptionId);
+    attempt = await env.DB.prepare("SELECT * FROM v5_checkout_attempts WHERE id=?").bind(sub.metadata?.attempt_id || "").first();
   }
-  if (!attempt) return webhookStage("legacy_fulfillment", () => legacyEvent(env, stripe, event));
+  if (!attempt) return legacyEvent(env, stripe, event);
   assert(attempt.mode === env.PAYMENTS_MODE && attempt.stripe_account === env.STRIPE_ACCOUNT_ID, 409, "attempt_mode_mismatch");
   const lock = token();
-  assert(await webhookStage("acquire_lock", () => env.DB.prepare("UPDATE v5_checkout_attempts SET lock_token=?,lock_until=? WHERE id=? AND lock_until<? RETURNING id").bind(lock, now() + 300, attempt.id, now()).first()), 503, "attempt_busy_retry");
+  assert(await env.DB.prepare("UPDATE v5_checkout_attempts SET lock_token=?,lock_until=? WHERE id=? AND lock_until<? RETURNING id").bind(lock, now() + 300, attempt.id, now()).first(), 503, "attempt_busy_retry");
   try {
     assert(attempt.session_id, 503, "checkout_binding_pending");
-    const session = await webhookStage("session", () => stripe.checkout.sessions.retrieve(attempt.session_id));
-    await webhookStage("session", () => assert(session.id === attempt.session_id && session.mode === "subscription" && session.livemode === event.livemode && session.client_reference_id === attempt.id && session.metadata?.attempt_id === attempt.id && session.metadata?.device_id === attempt.device_id && session.metadata?.account_id === attempt.account_id, 409, "session_verification_failed"));
+    const session = await stripe.checkout.sessions.retrieve(attempt.session_id);
+    assert(session.id === attempt.session_id && session.mode === "subscription" && session.livemode === event.livemode && session.client_reference_id === attempt.id && session.metadata?.attempt_id === attempt.id && session.metadata?.device_id === attempt.device_id && session.metadata?.account_id === attempt.account_id, 409, "session_verification_failed");
     subscriptionId = id(session.subscription);
     let paidThrough = 0, subscriptionStatus = null, cancelAtEnd = false;
     const paymentMaps = [];
     if (subscriptionId) {
-      const sub = await webhookStage("subscription", () => stripe.subscriptions.retrieve(subscriptionId));
+      const sub = await stripe.subscriptions.retrieve(subscriptionId);
       subscriptionStatus = sub.status || "unknown";
       cancelAtEnd = !!sub.cancel_at_period_end;
       assert(!attempt.subscription_id || attempt.subscription_id === sub.id, 409, "subscription_mismatch");
-      await webhookStage("subscription", () => {
-        const items = sub.items?.data || [];
-        assert(sub.livemode === event.livemode && sub.metadata?.attempt_id === attempt.id && sub.metadata?.device_id === attempt.device_id && sub.metadata?.account_id === attempt.account_id && items.length === 1 && !sub.items.has_more && items[0].quantity === 1 && items[0].price.id === attempt.price_id && id(items[0].price.product) === attempt.product_id, 409, "subscription_verification_failed");
-      });
-      const invoices = await webhookStage("invoices", () => listAll((p) => stripe.invoices.list(p), { subscription: sub.id }));
+      const items = sub.items?.data || [];
+      assert(sub.livemode === event.livemode && sub.metadata?.attempt_id === attempt.id && sub.metadata?.device_id === attempt.device_id && sub.metadata?.account_id === attempt.account_id && items.length === 1 && !sub.items.has_more && items[0].quantity === 1 && items[0].price.id === attempt.price_id && id(items[0].price.product) === attempt.product_id, 409, "subscription_verification_failed");
+      const invoices = await listAll((p) => stripe.invoices.list(p), { subscription: sub.id });
       for (const invoice of invoices) {
         if (invoice.status !== "paid" || invoice.amount_paid !== 500 || invoice.currency !== "usd" || invoice.livemode !== event.livemode) continue;
-        const lines = await webhookStage("invoice_lines", () => stripe.invoices.listLineItems(invoice.id, { limit: 2 }));
+        const lines = await stripe.invoices.listLineItems(invoice.id, { limit: 2 });
         assert(!lines.has_more && lines.data.length === 1, 409, "invoice_lines_rejected");
         const line = lines.data[0], price = id(line.pricing?.price_details?.price) || line.price?.id, product = id(line.pricing?.price_details?.product) || id(line.price?.product);
         assert(price === attempt.price_id && product === attempt.product_id && line.quantity === 1 && line.amount === 500 && line.currency === "usd" && Number.isSafeInteger(line.period?.end), 409, "invoice_verification_failed");
-        const payments = await webhookStage("invoice_payments", () => listAll((p) => stripe.invoicePayments.list(p), { invoice: invoice.id }));
+        const payments = await listAll((p) => stripe.invoicePayments.list(p), { invoice: invoice.id });
         let valid = false, blocked = false;
         for (const payment of payments) {
           if (payment.status !== "paid" || payment.payment?.type !== "payment_intent") continue;
-          const pi = await webhookStage("payment_intent", () => stripe.paymentIntents.retrieve(id(payment.payment.payment_intent)));
-          await webhookStage("payment_intent", () => assert(pi.status === "succeeded" && pi.currency === "usd" && pi.livemode === event.livemode && pi.amount_received === 500, 409, "invoice_payment_rejected"));
+          const pi = await stripe.paymentIntents.retrieve(id(payment.payment.payment_intent));
+          assert(pi.status === "succeeded" && pi.currency === "usd" && pi.livemode === event.livemode && pi.amount_received === 500, 409, "invoice_payment_rejected");
           paymentMaps.push({ payment_intent: pi.id, invoice_id: invoice.id });
-          const charges = await webhookStage("charges", () => listAll((p) => stripe.charges.list(p), { payment_intent: pi.id }));
+          const charges = await listAll((p) => stripe.charges.list(p), { payment_intent: pi.id });
           assert(charges.length > 0, 409, "invoice_charge_missing");
           for (const charge of charges) {
-            const refunds = await webhookStage("refunds", () => listAll((p) => stripe.refunds.list(p), { charge: charge.id })), disputes = await webhookStage("disputes", () => listAll((p) => stripe.disputes.list(p), { charge: charge.id }));
+            const refunds = await listAll((p) => stripe.refunds.list(p), { charge: charge.id }), disputes = await listAll((p) => stripe.disputes.list(p), { charge: charge.id });
             if (charge.refunded || charge.amount_refunded > 0 || refunds.some((r) => ["succeeded", "pending", "requires_action"].includes(r.status)) || disputes.some((d) => !["won", "warning_closed"].includes(d.status))) blocked = true;
           }
           valid = true;
@@ -21683,24 +21637,24 @@ async function processMonthlyEvent(env, stripe, event) {
       env.DB.prepare("INSERT OR IGNORE INTO v5_webhook_events SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM v5_checkout_attempts WHERE id=? AND lock_token=?)").bind(event.id, attempt.id, event.type, now(), attempt.id, lock)
     ];
     for (const payment of paymentMaps) updates.push(env.DB.prepare("INSERT OR IGNORE INTO v5_invoice_payments(payment_intent,attempt_id,invoice_id,mode) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM v5_checkout_attempts WHERE id=? AND lock_token=?)").bind(payment.payment_intent, attempt.id, payment.invoice_id, env.PAYMENTS_MODE, attempt.id, lock));
-    const result = await webhookStage("fulfillment", () => env.DB.batch(updates));
-    await webhookStage("fulfillment", () => assert(result[0].meta.changes === 1, 503, "attempt_lock_lost"));
+    const result = await env.DB.batch(updates);
+    assert(result[0].meta.changes === 1, 503, "attempt_lock_lost");
     return { received: true };
   } finally {
-    await webhookStage("release_lock", () => env.DB.prepare("UPDATE v5_checkout_attempts SET lock_token=NULL,lock_until=0 WHERE id=? AND lock_token=?").bind(attempt.id, lock).run());
+    await env.DB.prepare("UPDATE v5_checkout_attempts SET lock_token=NULL,lock_until=0 WHERE id=? AND lock_token=?").bind(attempt.id, lock).run();
   }
 }
 __name(processMonthlyEvent, "processMonthlyEvent");
 async function monthlyWebhook(request, env, client) {
   assert(env.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_"), 503, "webhook_not_configured");
-  const stripe = client || await webhookStage("stripe_client", () => stripeClient2(env)), raw = await webhookStage("raw_body", () => boundedText(request, 1048576));
+  const stripe = client || stripeClient2(env), raw = await boundedText(request, 1048576);
   let event;
   try {
-    event = await webhookStage("signature", () => stripe.webhooks.constructEventAsync(raw, request.headers.get("stripe-signature") || "", env.STRIPE_WEBHOOK_SECRET, 300, stripe_esm_worker_default.createSubtleCryptoProvider()));
+    event = await stripe.webhooks.constructEventAsync(raw, request.headers.get("stripe-signature") || "", env.STRIPE_WEBHOOK_SECRET, 300, stripe_esm_worker_default.createSubtleCryptoProvider());
   } catch {
     throw new HttpError(400, "invalid_webhook_signature");
   }
-  return webhookStage("event_validation", () => processMonthlyEvent(env, stripe, event));
+  return processMonthlyEvent(env, stripe, event);
 }
 __name(monthlyWebhook, "monthlyWebhook");
 
@@ -21736,7 +21690,7 @@ var worker_default = { async fetch(request, bindings) {
     const path = decoded.replace(/\/+/g, "/").replace(/\/$/, "");
     assert(env.DB, 503, "database_not_configured");
     assert(url.origin === env.SITE_ORIGIN, 403, "host_rejected");
-    await (path === "/api/stripe/webhook" ? webhookStage("schema", () => ensureSchema(env.DB)) : ensureSchema(env.DB));
+    await ensureSchema(env.DB);
     const bearer = request.headers.get("Authorization")?.replace(/^Bearer /, "") || "";
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (path === "/api/config" && request.method === "GET") return json({ enabled: env.PURCHASES_ENABLED === "true" && (env.PAYMENTS_MODE === "test" || env.LIVE_PAYMENTS_APPROVED === "true") && !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET), monthly_amount: 500, currency: "usd" });
@@ -21752,9 +21706,9 @@ var worker_default = { async fetch(request, bindings) {
     }
     if (path === "/api/auth/start" && request.method === "GET") {
       await rate(env, "v5-auth:" + ip, 10, 600);
-      return await startAuth(request, env);
+      return startAuth(request, env);
     }
-    if (path === "/api/auth/callback" && request.method === "GET") return await finishAuth(request, env);
+    if (path === "/api/auth/callback" && request.method === "GET") return finishAuth(request, env);
     if (path === "/api/account" && request.method === "GET") {
       const owner = await account(request, env);
       return json({ id: owner.id, login: owner.login });
@@ -21762,10 +21716,6 @@ var worker_default = { async fetch(request, bindings) {
     if (path === "/api/auth/logout" && request.method === "POST") {
       sameOrigin(request, env);
       return logout(request, env);
-    }
-    if (path === "/api/device/register" && request.method === "POST") {
-      await rate(env, "v5-register:" + ip, 60, 60);
-      return json(await registerDevice(env, await body(request), bearer));
     }
     if (path === "/api/device/pair" && request.method === "POST") {
       await rate(env, "v5-init:" + ip, 60, 60);
@@ -21876,7 +21826,7 @@ var worker_default = { async fetch(request, bindings) {
       await rate(env, "v5-portal-ip:" + ip, 15, 600);
       const input = await body(request);
       let phone = await phoneSession(request, env), sessionCookieValue;
-      if (!phone && input.pair_code) {
+      if (input.pair_code) {
         const authorized = await authorizePhone(request, env, input.pair_code);
         phone = { id: authorized.deviceId, account_id: authorized.owner.id };
         sessionCookieValue = authorized.cookie;
@@ -21921,6 +21871,13 @@ var worker_default = { async fetch(request, bindings) {
         return json({ device: dev, access: { ...access.grants, type: access.rows.some((g) => g.sku === "plus" && g.kind === "lifetime") ? "lifetime" : access.rows.some((g) => g.sku === "plus" && g.kind === "complimentary") ? "complimentary" : access.grants.plus ? "monthly" : "none", status: dev.revoked_at ? "revoked" : access.grants.plus ? "active" : grants.length ? "expired" : "unpaid", paid_through: monthly.length ? Math.max(...monthly) : null }, grants, billing, audit });
       }
     }
+    if (path === "/manage") {
+      const target = new URL("/buy", env.SITE_ORIGIN);
+      target.searchParams.set("manage", "1");
+      const code = url.searchParams.get("pair");
+      if (code) target.searchParams.set("pair", code);
+      return new Response(null, { status: 302, headers: { Location: target.pathname + target.search, "Cache-Control": "no-store" } });
+    }
     if (path === "/home" || path.startsWith("/home/")) return new Response("Not found", { status: 404 });
     if (path === "") return new Response(null, { status: 302, headers: { Location: "/buy" } });
     if (path.startsWith("/api/")) throw new HttpError(404, "not_found");
@@ -21934,7 +21891,6 @@ var worker_default = { async fetch(request, bindings) {
     }
     return asset;
   } catch (error) {
-    if (new URL(request.url).pathname.replace(/\/$/, "") === "/api/stripe/webhook") logWebhookFailure(error);
     return json({ error: error instanceof HttpError ? error.message : "service_unavailable" }, error instanceof HttpError ? error.status : 503);
   }
 } };

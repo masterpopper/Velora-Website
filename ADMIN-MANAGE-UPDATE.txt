@@ -1,0 +1,14 @@
+ADMIN + MANAGE SUBSCRIPTION UPDATE
+
+Upload the CONTENTS of this folder to the existing Velora-Website GitHub repository root, replacing matching files. Keep the existing Cloudflare project, DB binding and secret settings. This complete website includes the compiled worker/index.mjs; retain the existing Worker deployment pipeline.
+
+Based on ba57945, directly before the combined diagnostics/register update. Only password-admin and subscription-management changes added. No webhook diagnostics, standalone registration endpoint or Observability changes. Previous checkout/webhook behavior preserved.
+
+ADMIN: https://veloratv.app/admin
+Use the existing ADMIN_PASSWORD Worker secret. If absent, add ADMIN_PASSWORD as an encrypted secret to the existing domain-serving Worker (fresh strong password, at least 24 characters). Never put it in GitHub or chat. No GitHub login required. Search by TV device ID. View Plus status/type, subscription dates and theme ownership; grant/revoke complimentary Plus with an audit reason. This does not alter Stripe billing or erase paid/lifetime/theme records. Two-hour protected sessions, throttled login and same-origin mutations. The existing automatic additive schema loader creates the admin session table.
+
+MANAGE: https://veloratv.app/manage
+TV QR URL: https://veloratv.app/manage?pair=<fresh-TV-pair-code>
+Connected browsers open Stripe billing without another code. A different phone enters a fresh TV pairing code; QR pair links fill and submit automatically. Never expose the TV private bearer in URLs. Optional existing STRIPE_PORTAL_LOGIN_URL supports Stripe email login without a pairing session; no new variable needed for pairing-based access. Stripe Customer Portal must be enabled in the same Stripe account, and the existing restricted key must allow portal-session creation. Opening billing does not charge.
+
+VERIFIED: 15 local regression checks, including signed paid event to correct-TV access, password/session protections, legacy preservation and both browser-session and fresh-phone billing authorization. Compiled Wrangler dry-run passed. No live Stripe call, charge, deployment or production database change. Live portal configuration and the owner's actual account were not exercised.
