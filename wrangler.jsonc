@@ -1,5 +1,4 @@
 {
-  "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "velora-website",
   "main": "worker/index.mjs",
   "compatibility_date": "2026-11-22",
@@ -7,11 +6,9 @@
     "nodejs_compat"
   ],
   "assets": {
-    "directory": "./dist",
+    "directory": "dist",
     "binding": "ASSETS",
-    "run_worker_first": [
-      "/api/*"
-    ]
+    "run_worker_first": true
   },
   "d1_databases": [
     {
@@ -23,12 +20,12 @@
   "vars": {
     "SITE_ORIGIN": "https://veloratv.app",
     "PAYMENTS_MODE": "live",
+    "STRIPE_ACCOUNT_ID": "acct_1UYWGWJF7LV4As9N",
+    "PLUS_PRODUCT_ID": "prod_VqDI0kN3whxjsm",
+    "PLUS_PRICE_ID": "price_1UoWsJJF7LV4As9NLnLJk3cR",
     "PURCHASES_ENABLED": "true",
     "LIVE_PAYMENTS_APPROVED": "true",
-    "STRIPE_ACCOUNT_ID": "acct_1UYWGWJF7LV4As9N",
-    "PLUS_PRODUCT_ID": "prod_VfkR38nmjd6LZA",
-    "PLUS_PRICE_ID": "price_1UeOx3JF7LV4As9NyAsGzgni",
-    "THEME_PRODUCT_ID": "prod_VfkRl8aJoPcEYR",
-    "THEME_PRICE_ID": "price_1UeOwtJF7LV4As9NL4ioGgj6"
-  }
+    "ADMIN_GITHUB_IDS": "335154863"
+  },
+  "keep_vars": true
 }

@@ -1,0 +1,2 @@
+ALTER TABLE v5_devices ADD COLUMN canceled_at INTEGER;
+ALTER TABLE v5_devices ADD COLUMN pair_generation INTEGER NOT NULL DEFAULT 0;

@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS v5_signing_keys(id TEXT PRIMARY KEY,kid TEXT NOT NULL,public_jwk TEXT NOT NULL,private_cipher TEXT NOT NULL,iv TEXT NOT NULL,created_at INTEGER NOT NULL);

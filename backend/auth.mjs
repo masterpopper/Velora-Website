@@ -5,7 +5,7 @@ function redirect(url,cookies=[]) {
   return new Response(null,{status:303,headers});
 }
 export async function startAuth(request,env) {
-  assert(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET,503,'sign_in_not_configured');
+  assert(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.ADMIN_GITHUB_IDS,503,'admin_sign_in_not_configured');
   const state=token(), verifier=token();
   await env.DB.prepare('INSERT INTO oauth_states(hash,verifier,expires_at) VALUES(?,?,?)').bind(await hash(state),verifier,now()+600).run();
   const url=new URL('https://github.com/login/oauth/authorize');
@@ -27,6 +27,7 @@ export async function finishAuth(request,env) {
     Accept:'application/vnd.github+json','User-Agent':'Velora-Account-Service'}});
   const user=await profile.json();
   assert(profile.ok && Number.isSafeInteger(user.id) && typeof user.login==='string',401,'oauth_identity_failed');
+  assert((env.ADMIN_GITHUB_IDS||'').split(',').map(x=>x.trim()).includes(String(user.id)),403,'admin_required');
   // GitHub's immutable numeric subject, not login name or an unverified email, owns purchases.
   await env.DB.prepare(`INSERT INTO accounts(id,github_id,login,created_at) VALUES(?,?,?,?)
     ON CONFLICT(github_id) DO UPDATE SET login=excluded.login`).bind(crypto.randomUUID(),String(user.id),user.login,now()).run();

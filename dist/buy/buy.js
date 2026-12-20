@@ -1,70 +1,15 @@
-const $=selector=>document.querySelector(selector);
-const buttons=[...document.querySelectorAll('.purchase')];
-let config=null;
-const requests=new Map();
-function showDelivery(sku,code){
-  const panel=$('#delivery-'+sku);
-  if(panel){panel.hidden=false;$('#delivery-code-'+sku).textContent=code;}
-  $('#receipt').hidden=false;
-  $('#receipt-title').textContent='Payment confirmed';
-  $('#receipt-message').textContent='Your '+(sku==='plus'?'Plus':'Theme Pack')+' payment has been verified by Stripe. Your delivery code is shown above.';
-}
-async function api(path,options={}){
-  const response=await fetch('/api'+path,{credentials:'same-origin',cache:'no-store',...options,
-    headers:{...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
-  let data={};try{data=await response.json();}catch{}
-  if(!response.ok)throw new Error(data.error||'The payment service is temporarily unavailable.');
-  return data;
-}
-async function checkSession(sessionId){
-  $('#receipt').hidden=false;
-  $('#receipt-title').textContent='Checking your payment…';
-  $('#receipt-message').textContent='Waiting for Stripe to confirm your payment. This can take a few seconds.';
-  let lastError=null;
-  for(let attempt=0;attempt<18;attempt++){
-    try{
-      const result=await api('/purchase/status?session_id='+encodeURIComponent(sessionId));
-      lastError=null;
-      if(result.status==='paid'&&['plus','theme_pack'].includes(result.sku)&&typeof result.code==='string'){showDelivery(result.sku,result.code);return;}
-      if(['failed','expired','suspended','revoked'].includes(result.status)){
-        $('#receipt-title').textContent='Payment not eligible for code delivery';
-        $('#receipt-message').textContent='The payment is '+result.status+'. Contact Velora support if you believe this is incorrect.';
-        return;
-      }
-    }catch(error){lastError=error.message;$('#receipt-message').textContent='Unable to verify payment: '+error.message+'. Do not pay again.';}
-    await new Promise(resolve=>setTimeout(resolve,2500));
-  }
-  if(lastError){
-    $('#receipt-title').textContent='Payment verification needs attention';
-    $('#receipt-message').textContent='Unable to verify payment: '+lastError+'. Do not pay again. Use Check payment again or contact Velora support with this error.';
-    return;
-  }
-  $('#receipt-title').textContent='Payment is still processing';
-  $('#receipt-message').textContent='Stripe has not confirmed the payment yet. Use “Check payment again” in a moment. Your code will appear automatically after confirmation.';
-}
-async function load(){
-  try{
-    config=await api('/config');
-    const enabled=!!config.enabled;
-    $('#payment-banner').textContent=enabled?(config.mode==='live'?'Secure one-time purchases · USD':'Stripe test mode · No real money moves'):'Purchases are temporarily unavailable';
-    $('#status').textContent=enabled?'Choose an upgrade to continue to secure Stripe Checkout.':'The store is not enabled yet.';
-    buttons.forEach(button=>button.disabled=!enabled);
-  }catch(error){$('#status').textContent=error.message;$('#payment-banner').textContent='Payment service unavailable';}
-  const params=new URL(location.href).searchParams;
-  const sessionId=params.get('session_id');
-  if(sessionId)await checkSession(sessionId);
-  else if(params.get('checkout')==='cancelled'){$('#status').textContent='Checkout was cancelled. You have not been charged.';}
-}
-buttons.forEach(button=>button.addEventListener('click',async()=>{
-  button.disabled=true;const sku=button.dataset.sku;
-  if(!requests.has(sku))requests.set(sku,crypto.randomUUID());
-  const requestId=requests.get(sku);
-  try{
-    const result=await api('/checkout',{method:'POST',body:JSON.stringify({sku,request_id:requestId})});
-    const destination=new URL(result.url);
-    if(destination.origin!=='https://checkout.stripe.com')throw new Error('Unexpected Stripe Checkout destination.');
-    location.assign(destination.href);
-  }catch(error){$('#status').textContent=error.message;button.disabled=!config?.enabled;}
-}));
-$('#check-again').addEventListener('click',()=>{const id=new URL(location.href).searchParams.get('session_id');if(id)checkSession(id);});
-load();
+const $=s=>document.querySelector(s);async function api(path,body){const r=await fetch('/api'+path,{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const data=await r.json();if(!r.ok){const messages={invalid_pair_code:'Enter the pairing code shown on your TV.',pair_code_used_or_expired:'This pairing code has expired or was already used. Generate a new code on your TV.',purchases_disabled:'Purchases are temporarily unavailable. Please try again later.',already_active:'Plus is already active for this TV. Use Manage subscription for billing.',manage_existing_subscription:'This TV already has a subscription. Use Manage subscription to view it.',payment_processing:'Your payment is being confirmed. Do not pay again; your TV will update automatically.',checkout_expired:'This checkout session expired. Generate a new pairing code on your TV.',no_subscription_found:'No subscription was found for this TV. Contact support@veloratv.app if you need help.',service_unavailable:'The payment service is temporarily unavailable. Please try again.'};const error=Error(messages[data.error]||data.error||'Request failed');error.code=data.error;throw error;}return data;}
+const pair=new URL(location.href).searchParams.get('pair');if(pair){sessionStorage.setItem('velora.pair',pair);history.replaceState(null,'','/buy');}$('#pair').value=sessionStorage.getItem('velora.pair')||'';
+$('#purchase').addEventListener('submit',async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;try{const result=await api('/checkout',{pair_code:$('#pair').value.trim()});const target=new URL(result.url);if(target.origin!=='https://checkout.stripe.com')throw Error('Invalid checkout destination');sessionStorage.removeItem('velora.pair');location.assign(target.href);}catch(error){$('#status').textContent=error.message;button.disabled=false;}});
+$('#manage').addEventListener('click',async()=>{try{const result=await api('/billing/portal',{pair_code:$('#pair').value.trim()||undefined});const target=new URL(result.url);if(target.origin!=='https://billing.stripe.com')throw Error('Invalid billing destination');location.assign(target.href);}catch(error){$('#status').textContent=error.code==='pairing_required'?'Enter a fresh pairing code from your TV, then press Manage subscription. You can also use the Stripe billing link in your subscription emails.':error.code==='contact_support_for_billing'?'Contact support@veloratv.app to locate your subscription.':error.code?.startsWith('LOCAL_FIXTURE')?'This local preview cannot open Stripe billing. The live button opens Stripe’s billing portal for your existing subscription.':error.message;}});
+
+
+let paid=false;
+async function refreshContext(){try{const context=await api('/purchase/context');$('#pair').required=false;$('#hint').textContent='Connected to TV '+context.device_number+'. Enter a new code only to connect another TV.';if(context.active){paid=true;$('#status').textContent='Plus is active for this TV. Use Manage subscription for billing.';$('#purchase button').disabled=true;$('#purchase button').textContent='Plus is active';}}catch{}}
+await refreshContext();
+const checkoutState=new URL(location.href).searchParams.get('checkout');
+if(checkoutState==='cancelled'&&!paid)$('#status').textContent='Checkout was canceled. You can continue again without entering another pairing code in this browser.';
+else if(checkoutState==='returned'&&!paid){$('#status').textContent='We’re checking your payment. Your TV updates automatically after Stripe confirms it. Do not pay again.';for(let i=0;i<12&&!paid;i++){await new Promise(resolve=>setTimeout(resolve,2500));await refreshContext();}}
+try{const config=await api('/config');if(!config.enabled&&!paid){$('#purchase button').disabled=true;$('#status').textContent='Purchases are temporarily unavailable.';}}catch{}
+
+const oldSession=new URL(location.href).searchParams.get('session_id');if(oldSession){$('#legacy-receipt').hidden=false;try{const receipt=await api('/purchase/status?session_id='+encodeURIComponent(oldSession));$('#legacy-message').textContent=receipt.status==='paid'?'Your previous purchase is confirmed. Your activation code:':'Previous purchase status: '+receipt.status+'. Contact support if you need help; do not pay again.';if(receipt.status==='paid')$('#legacy-code').textContent=receipt.code;}catch(error){$('#legacy-message').textContent=error.message;}}

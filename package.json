@@ -1,18 +1,17 @@
 {
-  "name": "veloratv-website",
-  "version": "0.1.0",
+  "name": "velora-monthly-release",
   "private": true,
   "type": "module",
-  "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "check:worker": "wrangler deploy --config wrangler.jsonc --dry-run --outdir work/worker-build",
-    "dev:worker": "wrangler dev --config wrangler.jsonc",
-    "deploy": "wrangler deploy --config wrangler.jsonc"
-  },
   "dependencies": {
-    "stripe": "23.2.0"
+    "stripe": "23.2.0",
+    "jose": "6.2.18"
   },
   "devDependencies": {
     "wrangler": "4.166.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "deploy": "wrangler deploy --config wrangler.jsonc",
+    "check:worker": "wrangler deploy --config wrangler.jsonc --dry-run"
   }
 }
