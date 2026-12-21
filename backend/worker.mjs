@@ -1,3 +1,4 @@
+import {registerDevice,recoveryContext,approveRecovery} from './registration.mjs';
 import {adminLogin,adminLogout,requireAdmin,loginPage} from './admin-auth.mjs';
 import {legacyReceipt} from './legacy-support.mjs';
 import {ensureSchema} from './schema.mjs';
@@ -29,6 +30,16 @@ export default {async fetch(request,bindings){
   if(path==='/api/auth/callback'&&request.method==='GET')return finishAuth(request,env);
   if(path==='/api/account'&&request.method==='GET'){const owner=await account(request,env);return json({id:owner.id,login:owner.login});}
   if(path==='/api/auth/logout'&&request.method==='POST'){sameOrigin(request,env);return logout(request,env);}
+  if(path==='/api/device/register'&&request.method==='POST'){
+   await rate(env,'v5-register-ip:'+ip,120,60);await rate(env,'v5-register-token:'+await hash(bearer),45,60);
+   return json(await registerDevice(env,await body(request),bearer));
+  }
+  if((path==='/api/restore/context'||path==='/api/restore/approve'||path==='/api/admin/recovery/approve')&&request.method==='POST'){
+   sameOrigin(request,env);await rate(env,'v5-recovery-ip:'+ip,15,600);
+   const actor=path.startsWith('/api/admin/')?await requireAdmin(request,env):await phoneSession(request,env);
+   assert(actor,401,'original_phone_required');const input=await body(request);
+   return json(await (path.endsWith('/context')?recoveryContext(env,input.recovery_code,actor):approveRecovery(env,input,actor)));
+  }
   if(path==='/api/device/pair'&&request.method==='POST'){
    await rate(env,'v5-init:'+ip,60,60);return json(await pairDevice(env,await body(request),bearer));
   }
