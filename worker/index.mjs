@@ -21619,7 +21619,7 @@ async function monthlyCheckout(env, owner, deviceId, client) {
       subscription_data: { metadata },
       success_url: env.SITE_ORIGIN + "/buy?checkout=returned",
       cancel_url: env.SITE_ORIGIN + "/buy?checkout=cancelled",
-      allow_promotion_codes: false
+      allow_promotion_codes: true
     },
     { idempotencyKey: "velora-v5-" + env.PAYMENTS_MODE + "-" + attempt.id }
   );
@@ -21699,11 +21699,20 @@ async function processMonthlyEvent(env, stripe, event) {
       assert(sub.livemode === event.livemode && sub.metadata?.attempt_id === attempt.id && sub.metadata?.device_id === attempt.device_id && sub.metadata?.account_id === attempt.account_id && items.length === 1 && !sub.items.has_more && items[0].quantity === 1 && items[0].price.id === attempt.price_id && id(items[0].price.product) === attempt.product_id, 409, "subscription_verification_failed");
       const invoices = await listAll((p) => stripe.invoices.list(p), { subscription: sub.id });
       for (const invoice of invoices) {
-        if (invoice.status !== "paid" || invoice.amount_paid !== 500 || invoice.currency !== "usd" || invoice.livemode !== event.livemode) continue;
+        if (invoice.status !== "paid" || ![0, 500].includes(invoice.amount_paid) || invoice.currency !== "usd" || invoice.livemode !== event.livemode) continue;
         const lines = await stripe.invoices.listLineItems(invoice.id, { limit: 2 });
         assert(!lines.has_more && lines.data.length === 1, 409, "invoice_lines_rejected");
         const line = lines.data[0], price = id(line.pricing?.price_details?.price) || line.price?.id, product = id(line.pricing?.price_details?.product) || id(line.price?.product);
         assert(price === attempt.price_id && product === attempt.product_id && line.quantity === 1 && line.amount === 500 && line.currency === "usd" && Number.isSafeInteger(line.period?.end), 409, "invoice_verification_failed");
+        if (invoice.amount_paid === 0) {
+          const discounts = invoice.total_discount_amounts || [];
+          const discountTotal = discounts.reduce((sum, d) => sum + (Number.isSafeInteger(d.amount) && d.amount >= 0 ? d.amount : NaN), 0);
+          const period = line.period;
+          if (session.status === "complete" && session.payment_status === "no_payment_required" && sub.status === "active" && invoice.billing_reason === "subscription_create" && invoice.subtotal === 500 && invoice.total === 0 && invoice.amount_due === 0 && invoice.amount_remaining === 0 && discountTotal === 500 && Number.isSafeInteger(period.start) && period.end > period.start && period.end - period.start <= 31 * 86400 + 300 && period.start <= now() + 300) {
+            paidThrough = Math.max(paidThrough, period.end);
+          }
+          continue;
+        }
         const payments = await listAll((p) => stripe.invoicePayments.list(p), { invoice: invoice.id });
         let valid = false, blocked = false;
         for (const payment of payments) {
