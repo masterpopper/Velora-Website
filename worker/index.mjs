@@ -204,7 +204,7 @@ __name(approveRecovery, "approveRecovery");
 
 // backend/admin-auth.mjs
 function configured(env) {
-  assert(typeof env.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length >= 24 && env.ADMIN_PASSWORD.length <= 256, 503, "admin_password_not_configured");
+  assert(typeof env.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length >= 8 && env.ADMIN_PASSWORD.length <= 256, 503, "admin_password_not_configured");
 }
 __name(configured, "configured");
 async function version(env) {
