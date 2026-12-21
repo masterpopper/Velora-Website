@@ -1,0 +1,15 @@
+Upload CONTENTS of this folder to the existing Velora-Website GitHub repository root, replacing matching files, through the existing Worker build/deploy pipeline. Compiled worker/index.mjs is included. Keep existing Cloudflare project, DB, Stripe secrets/product/price settings. No remote changes performed.
+
+This adds password-admin, /manage, and the newly requested stable server-assigned registration/reinstall recovery. The original webhook implementation is preserved, without observer diagnostics. No new secret is required for registration/recovery.
+
+/admin requires ADMIN_PASSWORD encrypted Worker secret (fresh strong password, at least 24 characters). If already configured, preserve it. Never send passwords in chat or commit them. Admin searches TV device ID, shows status/type/paid-through and can grant/revoke audited complimentary Plus without overwriting paid/lifetime/theme records. Verified support can approve reinstall using the matching TV recovery code plus audit reason.
+
+/manage opens Stripe Customer Portal for the connected browser, or with a fresh ordinary TV pairing code. QR: /manage?pair=<pair-code>. Stripe Portal must be enabled in the same account and the restricted key must allow billing-portal session creation. No new payment required.
+
+/restore permits recovery on the ORIGINAL phone browser already connected to that exact TV; it checks target and asks explicit confirmation. A different phone without original authorization must use verified support. QR: /restore?pair=<recovery-code>. Knowing a device hint/number/code alone never restores access.
+
+APP-REGISTRATION-RECOVERY.md is the precise updated Android contract. App update required to use this new registration/recovery flow; existing build 112 is not claimed to implement it. Do not use ordinary checkout pairing codes as recovery codes.
+
+Additive SQL 0012_registration_recovery.sql creates hint/recovery tables; existing automatic schema loader applies it. Existing records and grants remain in place. Local relevant regression suite: 22 checks passed. Actual compiled Worker integration separately verified. No deployment, charge, live Stripe request or production migration performed. Actual production Stripe Portal configuration and physical reinstall remain unverified.
+
+Tests: npm test (or node scripts/test-release.mjs) runs the current release manifest. Obsolete pre-v5 tests are archived as reference text and are excluded even if an older GitHub upload leaves their old paths behind.

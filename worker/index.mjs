@@ -110,6 +110,98 @@ async function account(request, env) {
 }
 __name(account, "account");
 
+// backend/registration.mjs
+var numberPattern = /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/;
+var hex64 = /^[a-f0-9]{64}$/;
+function deviceNumber() {
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const bytes2 = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes2, (b) => alphabet[b & 31]).join("").match(/.{4}/g).join("-");
+}
+__name(deviceNumber, "deviceNumber");
+async function recoveryCodes(bearer, id2, expiry) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(bearer), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes2 = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("velora-recovery-v1:" + id2 + ":" + expiry)));
+  return { recovery_code: Array.from(bytes2.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join(""), manual_code: String(new DataView(bytes2.buffer).getUint32(16) % 1e8).padStart(8, "0") };
+}
+__name(recoveryCodes, "recoveryCodes");
+var registered = /* @__PURE__ */ __name((dev) => ({ device_id: dev.id, device_number: dev.installation_id, status: "registered" }), "registered");
+async function registerDevice(env, input, bearer) {
+  assert(input && input.package === "app.velora.tv" && hex64.test(bearer), 400, "invalid_registration_request");
+  assert(input.device_hint == null || typeof input.device_hint === "string" && hex64.test(input.device_hint), 400, "invalid_device_hint");
+  const digest = await hash(bearer), hint = input.device_hint ? await hash("velora-device-hint-v1:" + input.device_hint) : null;
+  let dev = await env.DB.prepare("SELECT * FROM v5_devices WHERE token_hash=?").bind(digest).first();
+  if (input.installation_id !== void 0) {
+    assert(numberPattern.test(input.installation_id), 400, "invalid_device_request");
+    assert(dev && dev.installation_id === input.installation_id, 401, "invalid_device");
+  }
+  if (dev) {
+    assert(!dev.revoked_at, 401, "device_revoked");
+    if (hint) {
+      await env.DB.prepare("INSERT OR IGNORE INTO v5_device_hints(hint_hash,device_id) VALUES(?,?)").bind(hint, dev.id).run();
+      const saved = await env.DB.prepare("SELECT * FROM v5_device_hints WHERE hint_hash=?").bind(hint).first();
+      assert(saved?.device_id === dev.id, 409, "device_hint_conflict");
+    }
+    return registered(dev);
+  }
+  for (let tries = 0; tries < 8; tries++) {
+    const candidate = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO v5_devices(id,installation_id,token_hash,created_at) SELECT ?,?,?,? WHERE ? IS NULL OR NOT EXISTS(SELECT 1 FROM v5_device_hints WHERE hint_hash=?)").bind(candidate, deviceNumber(), digest, now(), hint, hint),
+      env.DB.prepare("INSERT OR IGNORE INTO v5_device_hints(hint_hash,device_id) SELECT ?,id FROM v5_devices WHERE token_hash=? AND ? IS NOT NULL").bind(hint, digest, hint)
+    ]);
+    dev = await env.DB.prepare("SELECT * FROM v5_devices WHERE token_hash=?").bind(digest).first();
+    if (dev) return registered(dev);
+    if (hint) {
+      dev = await env.DB.prepare("SELECT d.* FROM v5_device_hints h JOIN v5_devices d ON d.id=h.device_id WHERE h.hint_hash=?").bind(hint).first();
+      if (dev) break;
+    }
+  }
+  assert(dev, 503, "registration_retry");
+  assert(!dev.revoked_at, 401, "device_revoked");
+  const existing = await env.DB.prepare("SELECT * FROM v5_device_recoveries WHERE requester_hash=?").bind(digest).first();
+  if (!existing || existing.expires_at <= now()) {
+    const id2 = crypto.randomUUID(), expiry = now() + 600, codes3 = await recoveryCodes(bearer, id2, expiry);
+    await env.DB.prepare(`INSERT INTO v5_device_recoveries(id,device_id,requester_hash,previous_hash,code_hash,manual_hash,expires_at)
+   VALUES(?,?,?,?,?,?,?) ON CONFLICT(requester_hash) DO UPDATE SET id=excluded.id,device_id=excluded.device_id,previous_hash=excluded.previous_hash,code_hash=excluded.code_hash,manual_hash=excluded.manual_hash,expires_at=excluded.expires_at,approved_at=NULL,approval_token=NULL WHERE v5_device_recoveries.expires_at<=?`).bind(id2, dev.id, digest, dev.token_hash, await hash(codes3.recovery_code), await hash(codes3.manual_code), expiry, now()).run();
+  }
+  const recovery = await env.DB.prepare("SELECT * FROM v5_device_recoveries WHERE requester_hash=?").bind(digest).first();
+  assert(recovery && recovery.device_id === dev.id && recovery.previous_hash === dev.token_hash && !recovery.approved_at, 409, "recovery_superseded");
+  const codes2 = await recoveryCodes(bearer, recovery.id, recovery.expires_at);
+  return { status: "recovery_required", device_number: dev.installation_id, ...codes2, expires_in: Math.max(0, recovery.expires_at - now()) };
+}
+__name(registerDevice, "registerDevice");
+async function recoveryRecord(env, code) {
+  assert(typeof code === "string" && (/^[a-f0-9]{32}$/.test(code) || /^\d{8}$/.test(code)), 400, "invalid_recovery_code");
+  const column = code.length === 8 ? "manual_hash" : "code_hash";
+  const r = await env.DB.prepare(`SELECT r.*,d.installation_id,d.token_hash,d.revoked_at FROM v5_device_recoveries r JOIN v5_devices d ON d.id=r.device_id WHERE r.${column}=? AND r.expires_at>? AND r.approved_at IS NULL`).bind(await hash(code), now()).first();
+  assert(r && !r.revoked_at && r.previous_hash === r.token_hash, 409, "recovery_used_or_expired");
+  return r;
+}
+__name(recoveryRecord, "recoveryRecord");
+async function recoveryContext(env, code, actor) {
+  const r = await recoveryRecord(env, code);
+  assert(actor?.admin_authenticated === true || actor?.id === r.device_id, 403, "original_phone_required");
+  return { device_number: r.installation_id, expires_at: r.expires_at };
+}
+__name(recoveryContext, "recoveryContext");
+async function approveRecovery(env, input, actor) {
+  const r = await recoveryRecord(env, input.recovery_code);
+  assert(actor?.admin_authenticated === true || actor?.id === r.device_id, 403, "original_phone_required");
+  if (actor?.admin_authenticated) assert(input.device_number === r.installation_id, 409, "recovery_device_mismatch");
+  assert(typeof input.reason === "string" && input.reason.trim().length >= 5 && input.reason.length <= 500, 400, "reason_required");
+  const stamp = now(), nonce = token(), gate = " EXISTS(SELECT 1 FROM v5_device_recoveries WHERE id=? AND approval_token=?)";
+  const results = await env.DB.batch([
+    env.DB.prepare("UPDATE v5_device_recoveries SET approved_at=?,approval_token=? WHERE id=? AND approved_at IS NULL AND expires_at>? AND EXISTS(SELECT 1 FROM v5_devices WHERE id=? AND token_hash=? AND revoked_at IS NULL) RETURNING id").bind(stamp, nonce, r.id, stamp, r.device_id, r.previous_hash),
+    env.DB.prepare("UPDATE v5_devices SET token_hash=?,canceled_at=NULL,pair_generation=pair_generation+1 WHERE id=? AND token_hash=? AND" + gate).bind(r.requester_hash, r.device_id, r.previous_hash, r.id, nonce),
+    env.DB.prepare("UPDATE v5_pairings SET expires_at=0,consumed_at=? WHERE device_id=? AND" + gate).bind(stamp, r.device_id, r.id, nonce),
+    env.DB.prepare("INSERT INTO v5_audit SELECT ?,?,?,?,?,? WHERE" + gate).bind(crypto.randomUUID(), actor.admin_authenticated ? "owner-password" : "original-phone", "approve_reinstall", r.device_id, input.reason.trim(), stamp, r.id, nonce)
+  ]);
+  assert(results[0].results.length === 1, 409, "recovery_used_or_expired");
+  return { status: "registered", device_number: r.installation_id };
+}
+__name(approveRecovery, "approveRecovery");
+
 // backend/admin-auth.mjs
 function configured(env) {
   assert(typeof env.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length >= 24 && env.ADMIN_PASSWORD.length <= 256, 503, "admin_password_not_configured");
@@ -20380,7 +20472,7 @@ async function legacyEvent(env, stripe, event) {
 __name(legacyEvent, "legacyEvent");
 
 // backend/schema.mjs
-var migrations = [["0000_auth.sql", "CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,github_id TEXT NOT NULL UNIQUE,login TEXT NOT NULL,created_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS oauth_states(hash TEXT PRIMARY KEY,verifier TEXT NOT NULL,expires_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES accounts(id),expires_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits INTEGER NOT NULL,expires_at INTEGER NOT NULL);\n"], ["0001_device_pairing.sql", "CREATE TABLE IF NOT EXISTS v5_devices (\n id TEXT PRIMARY KEY, installation_id TEXT NOT NULL UNIQUE, token_hash TEXT NOT NULL UNIQUE,\n account_id TEXT, created_at INTEGER NOT NULL, revoked_at INTEGER\n);\nCREATE TABLE IF NOT EXISTS v5_pairings (\n device_id TEXT PRIMARY KEY REFERENCES v5_devices(id), hash TEXT NOT NULL UNIQUE,\n manual_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL, consumed_at INTEGER\n);\n"], ["0002_grants.sql", "CREATE TABLE IF NOT EXISTS v5_grants (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id), mode TEXT NOT NULL CHECK(mode IN ('live','test')),\n kind TEXT NOT NULL CHECK(kind IN ('monthly','lifetime','complimentary')), sku TEXT NOT NULL CHECK(sku IN ('plus','theme_pack')),\n expires_at INTEGER, revoked_at INTEGER, source_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL\n);\nCREATE TABLE IF NOT EXISTS v5_audit (\n id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, device_id TEXT NOT NULL,\n reason TEXT NOT NULL, created_at INTEGER NOT NULL\n);\n"], ["0003_pair_cancel.sql", "ALTER TABLE v5_devices ADD COLUMN canceled_at INTEGER;\nALTER TABLE v5_devices ADD COLUMN pair_generation INTEGER NOT NULL DEFAULT 0;\n"], ["0004_checkout.sql", "CREATE TABLE IF NOT EXISTS v5_checkout_attempts (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id), account_id TEXT NOT NULL,\n mode TEXT NOT NULL CHECK(mode IN ('live','test')), stripe_account TEXT NOT NULL,\n price_id TEXT NOT NULL, product_id TEXT NOT NULL, session_id TEXT UNIQUE, subscription_id TEXT UNIQUE,\n checkout_url TEXT, state TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS v5_one_pending_checkout ON v5_checkout_attempts(device_id,mode) WHERE state='pending';\n"], ["0005_webhooks.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN lock_token TEXT;\nALTER TABLE v5_checkout_attempts ADD COLUMN lock_until INTEGER NOT NULL DEFAULT 0;\nCREATE TABLE IF NOT EXISTS v5_webhook_events(id TEXT PRIMARY KEY,attempt_id TEXT NOT NULL,type TEXT NOT NULL,processed_at INTEGER NOT NULL);\n"], ["0006_relink.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN access_device_id TEXT REFERENCES v5_devices(id);\nCREATE TABLE IF NOT EXISTS v5_relinks(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,old_device_id TEXT NOT NULL,new_device_id TEXT NOT NULL,expires_at INTEGER NOT NULL,approved_at INTEGER,approval_token TEXT,reason TEXT NOT NULL);\nCREATE UNIQUE INDEX IF NOT EXISTS v5_relink_source_pending ON v5_relinks(old_device_id) WHERE approved_at IS NULL;\n"], ["0007_phone_sessions.sql", "CREATE TABLE IF NOT EXISTS v5_phone_sessions(hash TEXT PRIMARY KEY,device_id TEXT NOT NULL REFERENCES v5_devices(id),expires_at INTEGER NOT NULL);\n"], ["0008_invoice_payments.sql", "CREATE TABLE IF NOT EXISTS v5_invoice_payments(payment_intent TEXT PRIMARY KEY,attempt_id TEXT NOT NULL REFERENCES v5_checkout_attempts(id),invoice_id TEXT NOT NULL,mode TEXT NOT NULL);\n"], ["0009_signing_keys.sql", "CREATE TABLE IF NOT EXISTS v5_signing_keys(id TEXT PRIMARY KEY,kid TEXT NOT NULL,public_jwk TEXT NOT NULL,private_cipher TEXT NOT NULL,iv TEXT NOT NULL,created_at INTEGER NOT NULL);\n"], ["0010_subscription_status.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN subscription_status TEXT;\nALTER TABLE v5_checkout_attempts ADD COLUMN cancel_at_period_end INTEGER NOT NULL DEFAULT 0;\nALTER TABLE v5_checkout_attempts ADD COLUMN paid_through INTEGER NOT NULL DEFAULT 0;\n"], ["0011_admin_sessions.sql", "CREATE TABLE IF NOT EXISTS v5_admin_sessions(hash TEXT PRIMARY KEY,password_version TEXT NOT NULL,expires_at INTEGER NOT NULL);\n"]];
+var migrations = [["0000_auth.sql", "CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,github_id TEXT NOT NULL UNIQUE,login TEXT NOT NULL,created_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS oauth_states(hash TEXT PRIMARY KEY,verifier TEXT NOT NULL,expires_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES accounts(id),expires_at INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits INTEGER NOT NULL,expires_at INTEGER NOT NULL);\n"], ["0001_device_pairing.sql", "CREATE TABLE IF NOT EXISTS v5_devices (\n id TEXT PRIMARY KEY, installation_id TEXT NOT NULL UNIQUE, token_hash TEXT NOT NULL UNIQUE,\n account_id TEXT, created_at INTEGER NOT NULL, revoked_at INTEGER\n);\nCREATE TABLE IF NOT EXISTS v5_pairings (\n device_id TEXT PRIMARY KEY REFERENCES v5_devices(id), hash TEXT NOT NULL UNIQUE,\n manual_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL, consumed_at INTEGER\n);\n"], ["0002_grants.sql", "CREATE TABLE IF NOT EXISTS v5_grants (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id), mode TEXT NOT NULL CHECK(mode IN ('live','test')),\n kind TEXT NOT NULL CHECK(kind IN ('monthly','lifetime','complimentary')), sku TEXT NOT NULL CHECK(sku IN ('plus','theme_pack')),\n expires_at INTEGER, revoked_at INTEGER, source_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL\n);\nCREATE TABLE IF NOT EXISTS v5_audit (\n id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, device_id TEXT NOT NULL,\n reason TEXT NOT NULL, created_at INTEGER NOT NULL\n);\n"], ["0003_pair_cancel.sql", "ALTER TABLE v5_devices ADD COLUMN canceled_at INTEGER;\nALTER TABLE v5_devices ADD COLUMN pair_generation INTEGER NOT NULL DEFAULT 0;\n"], ["0004_checkout.sql", "CREATE TABLE IF NOT EXISTS v5_checkout_attempts (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id), account_id TEXT NOT NULL,\n mode TEXT NOT NULL CHECK(mode IN ('live','test')), stripe_account TEXT NOT NULL,\n price_id TEXT NOT NULL, product_id TEXT NOT NULL, session_id TEXT UNIQUE, subscription_id TEXT UNIQUE,\n checkout_url TEXT, state TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS v5_one_pending_checkout ON v5_checkout_attempts(device_id,mode) WHERE state='pending';\n"], ["0005_webhooks.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN lock_token TEXT;\nALTER TABLE v5_checkout_attempts ADD COLUMN lock_until INTEGER NOT NULL DEFAULT 0;\nCREATE TABLE IF NOT EXISTS v5_webhook_events(id TEXT PRIMARY KEY,attempt_id TEXT NOT NULL,type TEXT NOT NULL,processed_at INTEGER NOT NULL);\n"], ["0006_relink.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN access_device_id TEXT REFERENCES v5_devices(id);\nCREATE TABLE IF NOT EXISTS v5_relinks(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,old_device_id TEXT NOT NULL,new_device_id TEXT NOT NULL,expires_at INTEGER NOT NULL,approved_at INTEGER,approval_token TEXT,reason TEXT NOT NULL);\nCREATE UNIQUE INDEX IF NOT EXISTS v5_relink_source_pending ON v5_relinks(old_device_id) WHERE approved_at IS NULL;\n"], ["0007_phone_sessions.sql", "CREATE TABLE IF NOT EXISTS v5_phone_sessions(hash TEXT PRIMARY KEY,device_id TEXT NOT NULL REFERENCES v5_devices(id),expires_at INTEGER NOT NULL);\n"], ["0008_invoice_payments.sql", "CREATE TABLE IF NOT EXISTS v5_invoice_payments(payment_intent TEXT PRIMARY KEY,attempt_id TEXT NOT NULL REFERENCES v5_checkout_attempts(id),invoice_id TEXT NOT NULL,mode TEXT NOT NULL);\n"], ["0009_signing_keys.sql", "CREATE TABLE IF NOT EXISTS v5_signing_keys(id TEXT PRIMARY KEY,kid TEXT NOT NULL,public_jwk TEXT NOT NULL,private_cipher TEXT NOT NULL,iv TEXT NOT NULL,created_at INTEGER NOT NULL);\n"], ["0010_subscription_status.sql", "ALTER TABLE v5_checkout_attempts ADD COLUMN subscription_status TEXT;\nALTER TABLE v5_checkout_attempts ADD COLUMN cancel_at_period_end INTEGER NOT NULL DEFAULT 0;\nALTER TABLE v5_checkout_attempts ADD COLUMN paid_through INTEGER NOT NULL DEFAULT 0;\n"], ["0011_admin_sessions.sql", "CREATE TABLE IF NOT EXISTS v5_admin_sessions(hash TEXT PRIMARY KEY,password_version TEXT NOT NULL,expires_at INTEGER NOT NULL);\n"], ["0012_registration_recovery.sql", "CREATE TABLE IF NOT EXISTS v5_device_hints (\n hint_hash TEXT PRIMARY KEY, device_id TEXT NOT NULL UNIQUE REFERENCES v5_devices(id)\n);\nCREATE TABLE IF NOT EXISTS v5_device_recoveries (\n id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES v5_devices(id),\n requester_hash TEXT NOT NULL UNIQUE, previous_hash TEXT NOT NULL,\n code_hash TEXT NOT NULL UNIQUE, manual_hash TEXT NOT NULL UNIQUE,\n expires_at INTEGER NOT NULL, approved_at INTEGER, approval_token TEXT\n);\n"]];
 var ready = /* @__PURE__ */ new WeakMap();
 function ensureSchema(DB) {
   if (ready.has(DB)) return ready.get(DB);
@@ -21716,6 +21808,19 @@ var worker_default = { async fetch(request, bindings) {
     if (path === "/api/auth/logout" && request.method === "POST") {
       sameOrigin(request, env);
       return logout(request, env);
+    }
+    if (path === "/api/device/register" && request.method === "POST") {
+      await rate(env, "v5-register-ip:" + ip, 120, 60);
+      await rate(env, "v5-register-token:" + await hash(bearer), 45, 60);
+      return json(await registerDevice(env, await body(request), bearer));
+    }
+    if ((path === "/api/restore/context" || path === "/api/restore/approve" || path === "/api/admin/recovery/approve") && request.method === "POST") {
+      sameOrigin(request, env);
+      await rate(env, "v5-recovery-ip:" + ip, 15, 600);
+      const actor = path.startsWith("/api/admin/") ? await requireAdmin(request, env) : await phoneSession(request, env);
+      assert(actor, 401, "original_phone_required");
+      const input = await body(request);
+      return json(await (path.endsWith("/context") ? recoveryContext(env, input.recovery_code, actor) : approveRecovery(env, input, actor)));
     }
     if (path === "/api/device/pair" && request.method === "POST") {
       await rate(env, "v5-init:" + ip, 60, 60);
